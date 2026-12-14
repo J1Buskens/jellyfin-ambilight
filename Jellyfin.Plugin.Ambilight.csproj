@@ -3,8 +3,13 @@
     <TargetFramework>net8.0</TargetFramework>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <AssemblyName>Jellyfin.Plugin.Ambilight</AssemblyName>
-    <AssemblyVersion>2.5.0</AssemblyVersion>
-    <FileVersion>2.5.0</FileVersion>
+    <!--
+      Version is NOT hard-coded here. The release workflow injects it from the git tag
+      (-p:Version / -p:AssemblyVersion / -p:FileVersion), because Jellyfin compares the version in
+      manifest.json with the *assembly* version; a hard-coded value drifts and makes the Dashboard
+      show a permanent "update available" (or never detect one). A plain local build defaults to
+      1.0.0.0, which is fine for development.
+    -->
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>

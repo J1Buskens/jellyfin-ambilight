@@ -8,6 +8,11 @@ All notable changes to the Jellyfin Ambilight Plugin will be documented in this 
 - Added support to reverse the layout of the LEDs. This can help if installation is in counterclockwise
 - **Per-corner LED counts** — Each WLED device mapping gained `Top-left`, `Top-right`, `Bottom-right` and `Bottom-left` corner LED settings for strips whose corner LEDs only bend around the corner. Corner LEDs are counted on top of the edge counts, stay black, and are excluded from the color mapping, so the remaining LEDs line up with the screen edges instead of being stretched and shifted. The LED count in WLED must be the four edge counts plus the four corner counts; the config page shows that total per mapping. Corner counts default to 0, so existing configurations are unchanged.
 
+### Fixed
+- **Release package layout (issues #17 and #33)** — The release zip now stores `Jellyfin.Plugin.Ambilight.dll`, `Jellyfin.Plugin.Ambilight.pdb`, `meta.json` and `thumb.png` at the archive root instead of wrapping them in a `Jellyfin.Plugin.Ambilight/` folder. Jellyfin unzips the package into the `plugins/<Name>_<Version>/` folder it creates itself, so the nested layout left the assembly one level below that folder: the plugin still loaded (Jellyfin finds DLLs recursively), but its version-folder `meta.json` recorded `"assemblies": []` and **Disable**/**Uninstall** in the Dashboard failed. Both workflows now fail the build if the archive contains any directory entry, if the assembly is missing, or if anything beyond those four files is packaged.
+- **Version comes from the git tag** — `<AssemblyVersion>`/`<FileVersion>` were removed from the csproj; CI builds with `-p:Version/-p:AssemblyVersion/-p:FileVersion` taken from the tag, so the version Jellyfin advertises in `manifest.json` and the version baked into the assembly can no longer drift apart (a mismatch makes the Dashboard never settle on "up to date").
+- **`manifest.json` cleanup** — Removed the duplicate `2.5.0` entry that had an empty checksum.
+
 ## [2.5.0] - 2026-07-27
 
 ### Added

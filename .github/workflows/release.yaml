@@ -22,34 +22,55 @@ jobs:
     
     - name: Get version from tag
       id: version
-      run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+      run: |
+        VERSION="${GITHUB_REF#refs/tags/v}"
+        # The tag is the single source of truth for the version. Jellyfin compares the
+        # catalogue version from manifest.json against the plugin *assembly* version, so both
+        # must be exactly this string - no zero-padding, no hard-coded value in the csproj.
+        if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+){1,2}$'; then
+          echo "::error::Tag '${GITHUB_REF#refs/tags/}' is not a valid version (expected vX.Y.Z or vX.Y.Z.W)"
+          exit 1
+        fi
+        echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+        echo "Building version $VERSION"
     
     - name: Restore dependencies
       run: dotnet clean --configuration Release 2>&1 && dotnet restore
     
     - name: Build
-      run: dotnet build --no-restore --configuration Release
+      run: >-
+        dotnet build --no-restore --configuration Release
+        -p:Version=${{ steps.version.outputs.VERSION }}
+        -p:AssemblyVersion=${{ steps.version.outputs.VERSION }}
+        -p:FileVersion=${{ steps.version.outputs.VERSION }}
     
     - name: Create release package
       run: |
-        mkdir -p release/Jellyfin.Plugin.Ambilight
-        cp bin/Release/net8.0/Jellyfin.Plugin.Ambilight.dll release/Jellyfin.Plugin.Ambilight/
-        cp bin/Release/net8.0/Jellyfin.Plugin.Ambilight.pdb release/Jellyfin.Plugin.Ambilight/ || true
+        set -euo pipefail
+        VERSION="${{ steps.version.outputs.VERSION }}"
+        STAGE="release/Jellyfin.Plugin.Ambilight"
+        # Staging directory only - its name must never appear inside the archive.
+        rm -rf release
+        mkdir -p "$STAGE"
+        cp bin/Release/net8.0/Jellyfin.Plugin.Ambilight.dll "$STAGE/"
+        cp bin/Release/net8.0/Jellyfin.Plugin.Ambilight.pdb "$STAGE/" || true
         if [ -f bin/Release/net8.0/thumb.png ]; then
-          cp bin/Release/net8.0/thumb.png release/Jellyfin.Plugin.Ambilight/thumb.png
+          cp bin/Release/net8.0/thumb.png "$STAGE/thumb.png"
         elif [ -f docs/thumb.png ]; then
-          cp docs/thumb.png release/Jellyfin.Plugin.Ambilight/thumb.png
+          cp docs/thumb.png "$STAGE/thumb.png"
         else
           echo "ERROR: thumb.png not found in build output or docs/" >&2
           exit 1
         fi
-        VERSION="${{ steps.version.outputs.VERSION }}"
-        if [[ "$VERSION" == *.*.*.* ]]; then
-          FULL_VERSION="$VERSION"
-        else
-          FULL_VERSION="${VERSION}.0"
-        fi
-        cat > release/Jellyfin.Plugin.Ambilight/meta.json <<EOF
+        # GenerateRuntimeConfigurationFiles=true produces
+        # bin/Release/net8.0/Jellyfin.Plugin.Ambilight.runtimeconfig.json. It is deliberately NOT
+        # copied into the package: Jellyfin runs the plugin in its own process with its own
+        # runtime config.
+        #
+        # targetAbi is a floor, not a ceiling: Jellyfin drops a catalogue entry when
+        # ApplicationVersion < targetAbi. 10.10.0.0 is the oldest ABI this plugin is built
+        # against; current reports come from Jellyfin 12.x on the net8.0 target.
+        cat > "$STAGE/meta.json" <<EOF
         {
           "guid": "b3f6b4c7-0a3d-4bd4-a7e3-c8d5a0a1e3f0",
           "name": "Ambilight",
@@ -58,12 +79,52 @@ jobs:
           "owner": "Gabriel Prat",
           "category": "General",
           "imagePath": "thumb.png",
-          "version": "$FULL_VERSION",
+          "version": "$VERSION",
           "targetAbi": "10.10.0.0"
         }
         EOF
-        cd release
-        zip -r jellyfin-plugin-ambilight_${{ steps.version.outputs.VERSION }}.zip Jellyfin.Plugin.Ambilight
+        # Jellyfin extracts this archive into plugins/<Name>_<Version>/ it computes itself, so the
+        # archive root IS that version folder's contents: every entry is a bare file name, never a
+        # path under a wrapper directory. A wrapper directory puts the assembly outside the folder
+        # Jellyfin manages, its meta.json then records "assemblies": [], and Dashboard
+        # Disable/Uninstall throw (issues #17 and #33).
+        #
+        # Files are listed explicitly instead of zipping "." or using -r, so no directory entry
+        # (not even "./") can ever be created, whatever zip does with directories.
+        ARCHIVE="jellyfin-plugin-ambilight_${VERSION}.zip"
+        FILES=(Jellyfin.Plugin.Ambilight.dll meta.json thumb.png)
+        if [ -f "$STAGE/Jellyfin.Plugin.Ambilight.pdb" ]; then
+          FILES+=(Jellyfin.Plugin.Ambilight.pdb)
+        fi
+        (cd "$STAGE" && zip -D "../$ARCHIVE" "${FILES[@]}")
+        echo "Packed $ARCHIVE with: ${FILES[*]}"
+    
+    - name: Verify package layout
+      run: |
+        set -euo pipefail
+        VERSION="${{ steps.version.outputs.VERSION }}"
+        ZIP="release/jellyfin-plugin-ambilight_${VERSION}.zip"
+        unzip -l "$ZIP"
+        # No directory entries of any kind: archive root == the version folder's contents.
+        if unzip -Z1 "$ZIP" | grep -q '/'; then
+          echo "::error::release zip must be flat: files at archive root, no wrapper directory"; exit 1
+        fi
+        for f in Jellyfin.Plugin.Ambilight.dll meta.json thumb.png; do
+          unzip -Z1 "$ZIP" | grep -qx "$f" || { echo "::error::$f missing from archive root"; exit 1; }
+        done
+        # Anything beyond the known payload (a stray .deps.json / runtimeconfig.json, ...) breaks
+        # the plugin load or bloats the download.
+        EXTRA=$(unzip -Z1 "$ZIP" | grep -Ev '^(Jellyfin\.Plugin\.Ambilight\.(dll|pdb)|meta\.json|thumb\.png)$' || true)
+        if [ -n "$EXTRA" ]; then
+          echo "::error::unexpected files in archive root: $EXTRA"; exit 1
+        fi
+        # Simulate InstallationManager.PerformPackageInstallation: extract into the version folder
+        # Jellyfin computes, then require the assembly to be directly inside it.
+        SIM=$(mktemp -d); mkdir -p "$SIM/plugins/Ambilight_${VERSION}"
+        unzip -q "$ZIP" -d "$SIM/plugins/Ambilight_${VERSION}"
+        test -f "$SIM/plugins/Ambilight_${VERSION}/Jellyfin.Plugin.Ambilight.dll"
+        rm -rf "$SIM"
+        echo "Package layout OK: flat archive, assembly at the version-folder root"
     
     - name: Calculate checksum
       id: checksum
@@ -83,36 +144,62 @@ jobs:
           
           # Create release body with markdown content from file
           cat "$RELEASE_NOTES_FILE" > release_body.md
-          
-          # Append installation instructions
-          echo "" >> release_body.md
-          echo "---" >> release_body.md
-          echo "" >> release_body.md
-          echo "## Installation" >> release_body.md
-          echo "" >> release_body.md
-          echo "1. Download the \`.zip\` file below" >> release_body.md
-          echo "2. Extract it to your Jellyfin plugins folder: \`/config/plugins/Ambilight/\`" >> release_body.md
-          echo "3. Restart Jellyfin" >> release_body.md
-          echo "" >> release_body.md
-          echo "**MD5 Checksum:** \`${{ steps.checksum.outputs.CHECKSUM }}\`" >> release_body.md
-          echo "" >> release_body.md
-          echo "See [README.md](https://github.com/${{ github.repository }}/blob/master/README.md) for detailed installation and configuration instructions." >> release_body.md
         else
           echo "Release notes file not found: $RELEASE_NOTES_FILE"
           echo "Using default release body"
           
           echo "## Jellyfin Ambilight Plugin v${{ steps.version.outputs.VERSION }}" > release_body.md
-          echo "" >> release_body.md
-          echo "## Installation" >> release_body.md
-          echo "" >> release_body.md
-          echo "1. Download the \`.zip\` file below" >> release_body.md
-          echo "2. Extract it to your Jellyfin plugins folder: \`/config/plugins/Ambilight/\`" >> release_body.md
-          echo "3. Restart Jellyfin" >> release_body.md
-          echo "" >> release_body.md
-          echo "**MD5 Checksum:** \`${{ steps.checksum.outputs.CHECKSUM }}\`" >> release_body.md
-          echo "" >> release_body.md
-          echo "See [README.md](https://github.com/${{ github.repository }}/blob/master/README.md) for detailed installation and configuration instructions." >> release_body.md
         fi
+    
+    - name: Append installation instructions
+      run: |
+        # Shared by both release-body branches. Install from the repository first: manual installs
+        # into plugins/Ambilight/ (no version suffix) are a recurring source of broken plugins.
+        cat >> release_body.md <<'INSTALL'
+
+        ---
+
+        ## Installation
+
+        **Recommended: install from the plugin repository.**
+
+        1. Go to **Dashboard** → **Administration** → **Plugins** → **Repositories** → **Add Repository**
+           - **Name:** `Ambilight`
+           - **URL:** `https://raw.githubusercontent.com/gabrielprat/jellyfin-ambilight/master/manifest.json`
+        2. Save, open the **Catalog**, find **Ambilight**, click **Install**
+        3. Restart Jellyfin
+
+        **Manual install (fallback):**
+
+        1. Stop Jellyfin
+        2. Create the folder `plugins/Ambilight_<version>/` (Docker: `/config/plugins/Ambilight_<version>/`).
+           Jellyfin's convention is `<Name>_<Version>` — a folder without the version suffix is what
+           produces stray, unmanageable installs
+        3. Extract this zip **into that folder**. The archive is flat, so `Jellyfin.Plugin.Ambilight.dll`,
+           `meta.json` and `thumb.png` end up directly inside `Ambilight_<version>/` — not in a nested
+           `Jellyfin.Plugin.Ambilight/` folder
+        4. Start Jellyfin
+
+        ### Installed from the repository at v2.5.0 or earlier?
+
+        Releases up to and including v2.5.0 shipped the payload one level too deep. The plugin still
+        loads, but Disable/Uninstall in the Dashboard fail because Jellyfin's version folder holds no
+        assembly. Run this with the server stopped:
+
+        ```sh
+        cd /config/plugins/Ambilight_2.5.0
+        mv Jellyfin.Plugin.Ambilight/*.dll Jellyfin.Plugin.Ambilight/*.pdb .
+        rm -f Jellyfin.Plugin.Ambilight/meta.json Jellyfin.Plugin.Ambilight/thumb.png
+        rmdir Jellyfin.Plugin.Ambilight
+        ```
+
+        Never delete the `meta.json` / `thumb.png` at the **root** of `Ambilight_<version>/` — those
+        two files are written by Jellyfin, not by this plugin, and Disable/Uninstall read them.
+
+        See [INSTALLATION.md](https://github.com/${{ github.repository }}/blob/master/INSTALLATION.md) for the full guide.
+        INSTALL
+        echo "" >> release_body.md
+        echo "**MD5 Checksum:** \`${{ steps.checksum.outputs.CHECKSUM }}\`" >> release_body.md
     
     - name: Create Release
       uses: softprops/action-gh-release@v1
@@ -150,6 +237,9 @@ jobs:
         fi
         
         # Build new version object and prepend to existing versions (do not overwrite or duplicate)
+        # "version" is the exact tag value: it must match the AssemblyVersion baked into the build
+        # above, otherwise Jellyfin's update detection never settles.
+        # targetAbi is only a floor (older servers stop seeing the plugin); it never blocks newer ones.
         jq --arg version "${{ steps.version.outputs.VERSION }}" \
            --arg checksum "${{ steps.checksum.outputs.CHECKSUM }}" \
            --arg timestamp "$TIMESTAMP" \

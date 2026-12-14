@@ -102,12 +102,15 @@ This folder stores extracted ambilight binary files (`.bin`) and should persist 
 ### Manual Install (Fallback)
 
 1. Download the latest `jellyfin-plugin-ambilight_x.x.x.zip` from [Releases](https://github.com/gabrielprat/jellyfin-ambilight/releases)
-2. Extract the zip
-3. Copy the `Jellyfin.Plugin.Ambilight` folder to your Jellyfin plugins directory:
-   - Linux: `/var/lib/jellyfin/plugins/`
-   - Docker: `/config/plugins/`
-   - Windows: `C:\ProgramData\Jellyfin\Server\plugins\`
-4. Restart Jellyfin
+2. Stop Jellyfin
+3. Create a folder named `Ambilight_<version>` in your Jellyfin plugins directory
+   (`<Name>_<Version>` is Jellyfin's convention; a plain `Ambilight/` folder creates an install the
+   Dashboard cannot disable or uninstall). Linux uses `/var/lib/jellyfin/plugins/`, Docker uses
+   `/config/plugins/`, Windows uses `C:\ProgramData\Jellyfin\Server\plugins\`
+4. Extract the zip **into that folder**. The archive is flat, so `Jellyfin.Plugin.Ambilight.dll`,
+   `meta.json` and `thumb.png` sit directly inside `Ambilight_<version>/` — do not keep a nested
+   `Jellyfin.Plugin.Ambilight/` folder around them
+5. Restart Jellyfin
 
 ## Configuration
 
@@ -252,6 +255,32 @@ The plugin looks for:
 2. Check the LED input position setting
 3. Configure color order in WLED's web interface if colors are swapped
 4. Try adjusting gamma and saturation
+
+### Plugin Cannot Be Disabled or Uninstalled
+
+If **Disable** or **Uninstall** in the Dashboard fails, the files are usually one level too deep —
+v2.5.0 and earlier shipped the zip with a `Jellyfin.Plugin.Ambilight/` wrapper folder, so after a
+repository install the assembly ended up in `plugins/Ambilight_<version>/Jellyfin.Plugin.Ambilight/`
+and Jellyfin's own `meta.json` in the version folder lists no assemblies. The plugin still runs, but
+Jellyfin cannot manage it.
+
+Fix it with Jellyfin **stopped** (Docker paths shown):
+
+```sh
+cd /config/plugins/Ambilight_2.5.0
+mv Jellyfin.Plugin.Ambilight/*.dll Jellyfin.Plugin.Ambilight/*.pdb .
+rm -f Jellyfin.Plugin.Ambilight/meta.json Jellyfin.Plugin.Ambilight/thumb.png
+rmdir Jellyfin.Plugin.Ambilight
+```
+
+Do **not** delete the `meta.json` / `thumb.png` at the *root* of `Ambilight_<version>/` — those are
+written by Jellyfin and are what Disable/Uninstall read. Then start Jellyfin again. Releases after
+v2.5.0 ship a flat zip, so new installs are correct.
+
+To remove the plugin when **Uninstall** does nothing: stop the server, delete the whole
+`Ambilight_<version>/` folder (and any leftover `Ambilight/` folder), then start Jellyfin again.
+After updating to a fixed release, also delete the old broken version folder (for example
+`Ambilight_2.5.0/`) with the server stopped, otherwise its assembly stays loaded next to the new one.
 
 ### Docker Volume Issues
 

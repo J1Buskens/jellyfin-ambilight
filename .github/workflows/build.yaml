@@ -20,48 +20,105 @@ jobs:
       with:
         dotnet-version: '8.0.x'
     
+    - name: Get version from release tag
+      if: github.event_name == 'release'
+      id: version
+      run: |
+        # Same rule as the tag-driven release workflow: the tag is the only source of truth, and
+        # manifest.json / AssemblyVersion / the asset name must all use this exact string.
+        VERSION="${{ github.event.release.tag_name }}"
+        VERSION="${VERSION#v}"
+        if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+){1,2}$'; then
+          echo "::error::Release tag '${{ github.event.release.tag_name }}' is not a valid version (expected vX.Y.Z or vX.Y.Z.W)"
+          exit 1
+        fi
+        echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+        echo "Building version $VERSION"
+    
     - name: Restore dependencies
       run: dotnet restore
     
     - name: Build
+      if: github.event_name != 'release'
       run: dotnet build --no-restore --configuration Release
+    
+    - name: Build release assembly
+      if: github.event_name == 'release'
+      run: >-
+        dotnet build --no-restore --configuration Release
+        -p:Version=${{ steps.version.outputs.VERSION }}
+        -p:AssemblyVersion=${{ steps.version.outputs.VERSION }}
+        -p:FileVersion=${{ steps.version.outputs.VERSION }}
     
     - name: Create release package
       if: github.event_name == 'release'
       run: |
-        mkdir -p release/Jellyfin.Plugin.Ambilight
-        cp bin/Release/net8.0/Jellyfin.Plugin.Ambilight.dll release/Jellyfin.Plugin.Ambilight/
-        cp bin/Release/net8.0/Jellyfin.Plugin.Ambilight.pdb release/Jellyfin.Plugin.Ambilight/ || true
+        set -euo pipefail
+        VERSION="${{ steps.version.outputs.VERSION }}"
+        STAGE="release/Jellyfin.Plugin.Ambilight"
+        # Staging directory only - its name must never appear inside the archive.
+        rm -rf release
+        mkdir -p "$STAGE"
+        cp bin/Release/net8.0/Jellyfin.Plugin.Ambilight.dll "$STAGE/"
+        cp bin/Release/net8.0/Jellyfin.Plugin.Ambilight.pdb "$STAGE/" || true
         if [ -f bin/Release/net8.0/thumb.png ]; then
-          cp bin/Release/net8.0/thumb.png release/Jellyfin.Plugin.Ambilight/thumb.png
+          cp bin/Release/net8.0/thumb.png "$STAGE/thumb.png"
         elif [ -f docs/thumb.png ]; then
-          cp docs/thumb.png release/Jellyfin.Plugin.Ambilight/thumb.png
+          cp docs/thumb.png "$STAGE/thumb.png"
         else
           echo "ERROR: thumb.png not found in build output or docs/" >&2
           exit 1
         fi
-        TAG="${{ github.event.release.tag_name }}"
-        VERSION="${TAG#v}"
-        if [[ "$VERSION" == *.*.*.* ]]; then
-          FULL_VERSION="$VERSION"
-        else
-          FULL_VERSION="${VERSION}.0"
-        fi
-        cat > release/Jellyfin.Plugin.Ambilight/meta.json <<EOF
+        # bin/Release/net8.0/Jellyfin.Plugin.Ambilight.runtimeconfig.json is deliberately not
+        # packaged: Jellyfin hosts the plugin in its own process/runtime config.
+        cat > "$STAGE/meta.json" <<EOF
         {
-          "guid": "b3f6b4c7-0a3d-4bd4-a7e3-c8d5a0a1e3f0",
+          "guid": "58838734-b323-4495-9cbb-ec9d3e880a7f",
           "name": "Ambilight",
           "description": "Transform your Jellyfin viewing experience with synchronized ambient lighting via WLED",
           "overview": "Automatic ambilight effects for movies and TV shows with real-time WLED control",
           "owner": "Gabriel Prat",
           "category": "General",
           "imagePath": "thumb.png",
-          "version": "$FULL_VERSION",
+          "version": "$VERSION",
           "targetAbi": "10.10.0.0"
         }
         EOF
-        cd release
-        zip -r jellyfin-plugin-ambilight_${{ github.event.release.tag_name }}.zip Jellyfin.Plugin.Ambilight
+        # Archive root == the contents of the plugins/Ambilight_<Version>/ folder Jellyfin creates:
+        # every entry is a bare file name. Never zip the staging directory or use -r - a wrapper
+        # directory leaves the version folder without an assembly, which breaks Disable/Uninstall
+        # (issues #17 and #33).
+        ARCHIVE="jellyfin-plugin-ambilight_${VERSION}.zip"
+        FILES=(Jellyfin.Plugin.Ambilight.dll meta.json thumb.png)
+        if [ -f "$STAGE/Jellyfin.Plugin.Ambilight.pdb" ]; then
+          FILES+=(Jellyfin.Plugin.Ambilight.pdb)
+        fi
+        (cd "$STAGE" && zip -D "../$ARCHIVE" "${FILES[@]}")
+        echo "Packed $ARCHIVE with: ${FILES[*]}"
+    
+    - name: Verify package layout
+      if: github.event_name == 'release'
+      run: |
+        set -euo pipefail
+        VERSION="${{ steps.version.outputs.VERSION }}"
+        ZIP="release/jellyfin-plugin-ambilight_${VERSION}.zip"
+        unzip -l "$ZIP"
+        # No directory entries of any kind: archive root == the version folder's contents.
+        if unzip -Z1 "$ZIP" | grep -q '/'; then
+          echo "::error::release zip must be flat: files at archive root, no wrapper directory"; exit 1
+        fi
+        for f in Jellyfin.Plugin.Ambilight.dll meta.json thumb.png; do
+          unzip -Z1 "$ZIP" | grep -qx "$f" || { echo "::error::$f missing from archive root"; exit 1; }
+        done
+        EXTRA=$(unzip -Z1 "$ZIP" | grep -Ev '^(Jellyfin\.Plugin\.Ambilight\.(dll|pdb)|meta\.json|thumb\.png)$' || true)
+        if [ -n "$EXTRA" ]; then
+          echo "::error::unexpected files in archive root: $EXTRA"; exit 1
+        fi
+        SIM=$(mktemp -d); mkdir -p "$SIM/plugins/Ambilight_${VERSION}"
+        unzip -q "$ZIP" -d "$SIM/plugins/Ambilight_${VERSION}"
+        test -f "$SIM/plugins/Ambilight_${VERSION}/Jellyfin.Plugin.Ambilight.dll"
+        rm -rf "$SIM"
+        echo "Package layout OK: flat archive, assembly at the version-folder root"
     
     - name: Upload Release Asset
       if: github.event_name == 'release'
@@ -70,6 +127,6 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
         upload_url: ${{ github.event.release.upload_url }}
-        asset_path: ./release/jellyfin-plugin-ambilight_${{ github.event.release.tag_name }}.zip
-        asset_name: jellyfin-plugin-ambilight_${{ github.event.release.tag_name }}.zip
+        asset_path: ./release/jellyfin-plugin-ambilight_${{ steps.version.outputs.VERSION }}.zip
+        asset_name: jellyfin-plugin-ambilight_${{ steps.version.outputs.VERSION }}.zip
         asset_content_type: application/zip
