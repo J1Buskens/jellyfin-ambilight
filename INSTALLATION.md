@@ -28,6 +28,11 @@ docker run -v /path/to/ambilight-data:/config/data/ambilight jellyfin/jellyfin
 4. Save, open **Catalog**, find **Ambilight**, and click **Install**
 5. Restart Jellyfin
 
+Use the `manifest.json` of the repository that publishes the release you want — the manifest URL and the
+package `sourceUrl` inside it belong to the same repository. Releases from v2.6.0 on are packaged flat;
+anything older needs the repair described in
+[Fixing a Broken Install](#fixing-a-broken-install-disableuninstall-fails).
+
 ## Manual Install (Fallback)
 
 Use this only if you cannot add a plugin repository.

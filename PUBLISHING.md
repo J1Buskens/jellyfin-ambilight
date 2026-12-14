@@ -63,6 +63,12 @@ The manifest.json file is **automatically updated** as part of the release workf
 
 **No manual action required!** Do not manually add a new version to manifest.json before releasing—the workflow adds it and deduplicates by version so the same version is never listed twice.
 
+The `versions` array advertises only releases built by this pipeline. Releases up to and including
+v2.5.0 were packaged with a `Jellyfin.Plugin.Ambilight/` wrapper directory, so their zips still break
+Disable/Uninstall (issues #17 and #33) and the v2.4.2 entry never carried a checksum; those entries were
+removed from manifest.json on purpose. Users who want an older build download it manually from the
+release tag, as described in [INSTALLATION.md](INSTALLATION.md).
+
 ## Package Layout (Read Before Touching The Packaging Steps)
 
 Jellyfin's `InstallationManager` unzips the release asset into `plugins/<Name>_<Version>/` — a folder
@@ -97,9 +103,17 @@ Rules the workflow enforces (the `Verify package layout` step fails the build ot
 
 ## Repository URL
 
-Users can add your plugin repository to Jellyfin:
+Users add the plugin repository in Jellyfin with the raw URL of **this** repository's manifest.json:
 
-**Repository URL:** `https://raw.githubusercontent.com/gabrielprat/jellyfin-ambilight/master/manifest.json`
+```text
+https://raw.githubusercontent.com/<owner>/<repo>/master/manifest.json
+```
+
+The manifest and the release assets have to live in the same repository: every `sourceUrl` in the
+`versions` array points at that repository's releases, so publishing the tag from a fork and then
+pointing users at a different repository's manifest serves them the other repository's (unfixed) zips.
+For the current publishing remote this is
+`https://raw.githubusercontent.com/J1Buskens/jellyfin-ambilight/master/manifest.json`.
 
 ## Verification
 
@@ -108,3 +122,22 @@ After publishing, verify:
 2. Zip file is attached to release
 3. Manifest.json is accessible at the raw GitHub URL
 4. Plugin can be installed from the repository in Jellyfin
+
+The API-level checks below are what a green Dashboard looks like from the server side; they are the
+fastest way to confirm a release on a test server (`Authorization: MediaBrowser Token="<api key>"` is
+the only form Jellyfin 12 accepts — bare `X-Emby-Token` and `?api_key=` are rejected).
+
+```text
+POST /Repositories                       bare camelCase array, replaces the whole list
+GET  /Packages/ServiceName?assemblyGuid=<guid without dashes>   -> the new version is listed
+POST /Packages/Installed/Ambilight       { assemblyGuid, guid, version, repositoryUrl } -> 204
+POST /System/Restart                     then poll GET /Plugins
+GET  /Plugins                            Ambilight <version> Status=Active CanUninstall=true
+GET  /web/ConfigurationPages             lists { "Name": "Ambilight", "PluginId": "<guid>" }
+GET  /web/ConfigurationPage?name=Ambilight                      -> 200, the config page HTML
+POST /Plugins/<guid-dashed>/<version>/Disable   then /Enable    -> 204 each
+DELETE /Plugins/<guid-dashed>           uninstall               -> 204
+```
+
+Use the version string from manifest.json (three parts, `2.6.0`) in the Disable/Enable/Image routes —
+`GET /Plugins` reports the four-part assembly version (`2.6.0.0`) and that form returns 404.
