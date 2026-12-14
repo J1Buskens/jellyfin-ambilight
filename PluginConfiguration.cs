@@ -109,6 +109,28 @@ namespace Jellyfin.Plugin.Ambilight
         public int GapPosition { get; set; } = 0;
 
         /// <summary>
+        /// Physical LEDs that only bend around the top-left corner of the screen. They are added
+        /// on top of the edge counts above and take no part in the color mapping: they stay black.
+        /// See <see cref="Services.LedLayout"/> for how the strip is walked.
+        /// </summary>
+        public int TopLeftCornerLeds { get; set; } = 0;
+
+        /// <summary>
+        /// Physical LEDs that only bend around the top-right corner. Black, not mapped.
+        /// </summary>
+        public int TopRightCornerLeds { get; set; } = 0;
+
+        /// <summary>
+        /// Physical LEDs that only bend around the bottom-right corner. Black, not mapped.
+        /// </summary>
+        public int BottomRightCornerLeds { get; set; } = 0;
+
+        /// <summary>
+        /// Physical LEDs that only bend around the bottom-left corner. Black, not mapped.
+        /// </summary>
+        public int BottomLeftCornerLeds { get; set; } = 0;
+
+        /// <summary>
         /// Signed fine-tuning offset, in milliseconds, for the ambilight data sent to this WLED device.
         /// Positive values delay the data (LEDs react later); negative values advance it (LEDs react earlier).
         /// Applied on top of the global sync lead to correct per-device sync issues.

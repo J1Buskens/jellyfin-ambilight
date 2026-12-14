@@ -376,12 +376,16 @@ public sealed class AmbilightInProcessPlayer : IDisposable
             {
                 totalSrc = frames.Count > 0 ? frames[0].Length / bytesPerLed : 0;
             }
-            int totalTgt = tgtTop + tgtRight + tgtBottom + tgtLeft;
+
+            // Physical LED order for this WLED instance. Corner LEDs are carried in the frame so the
+            // payload matches WLED's LED count, but map to no source LED and stay black.
+            int[] srcIndexMap = LedLayout.BuildSourceIndexMap(mapping, tgtTop, tgtRight, tgtBottom, tgtLeft, totalSrc);
+            int totalTgt = srcIndexMap.Length;
 
             if (cfg.Debug)
             {
-                _logger.LogInformation("[Ambilight] Playing {Path} → {Host}:{Port} (src {Src} LEDs → tgt {Tgt} LEDs)",
-                    binPath, mapping.Host, WledUdpPort, totalSrc, totalTgt);
+                _logger.LogInformation("[Ambilight] Playing {Path} → {Host}:{Port} (src {Src} LEDs → tgt {Tgt} LEDs, {Corners} corner LEDs unmapped)",
+                    binPath, mapping.Host, WledUdpPort, totalSrc, totalTgt, LedLayout.CornerLedCount(mapping));
             }
 
             if (cfg.Debug)
@@ -702,7 +706,13 @@ public sealed class AmbilightInProcessPlayer : IDisposable
                     emaAcc = new float[totalTgt * bytesPerLed];
                     for (int t = 0; t < totalTgt; t++)
                     {
-                        int srcIdx = totalTgt > 0 ? (t * totalSrc) / totalTgt : 0;
+                        int srcIdx = srcIndexMap[t];
+                        if (srcIdx < 0)
+                        {
+                            // Corner LED: stays black, so its accumulator stays zero.
+                            continue;
+                        }
+
                         int sb = srcIdx * bytesPerLed;
                         for (int b = 0; b < bytesPerLed; b++)
                         {
@@ -718,7 +728,18 @@ public sealed class AmbilightInProcessPlayer : IDisposable
 
                 for (int t = 0; t < totalTgt; t++)
                 {
-                    int srcIdx = totalTgt > 0 ? (t * totalSrc) / totalTgt : 0;
+                    int @base = t * bytesPerLed;
+                    int srcIdx = srcIndexMap[t];
+                    if (srcIdx < 0)
+                    {
+                        // Corner LED: not part of the color mapping, so keep it black and keep the
+                        // smoothing accumulator at zero, otherwise it fades in whatever precedes it.
+                        acc[@base] = 0.0f;
+                        acc[@base + 1] = 0.0f;
+                        acc[@base + 2] = 0.0f;
+                        continue;
+                    }
+
                     int sb = srcIdx * bytesPerLed;
 
                     float rU = raw[sb];
@@ -747,7 +768,6 @@ public sealed class AmbilightInProcessPlayer : IDisposable
                     float gF = gG * 255.0f;
                     float bF = bG * 255.0f;
 
-                    int @base = t * bytesPerLed;
                     acc[@base] = acc[@base] * (1.0f - k) + rF * k;
                     acc[@base + 1] = acc[@base + 1] * (1.0f - k) + gF * k;
                     acc[@base + 2] = acc[@base + 2] * (1.0f - k) + bF * k;

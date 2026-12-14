@@ -6,6 +6,7 @@ All notable changes to the Jellyfin Ambilight Plugin will be documented in this 
 
 ### Added
 - Added support to reverse the layout of the LEDs. This can help if installation is in counterclockwise
+- **Per-corner LED counts** — Each WLED device mapping gained `Top-left`, `Top-right`, `Bottom-right` and `Bottom-left` corner LED settings for strips whose corner LEDs only bend around the corner. Corner LEDs are counted on top of the edge counts, stay black, and are excluded from the color mapping, so the remaining LEDs line up with the screen edges instead of being stretched and shifted. The LED count in WLED must be the four edge counts plus the four corner counts; the config page shows that total per mapping. Corner counts default to 0, so existing configurations are unchanged.
 
 ## [2.5.0] - 2026-07-27
 

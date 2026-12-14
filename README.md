@@ -156,11 +156,12 @@ Configure which Jellyfin devices should trigger ambilight effects and where to s
    - **Input Position** - Starting index of your LED strip in clockwise order from the viewer perspective:
      - `0` = top-left LED
      - `1` = next LED to the right
-     - continue clockwise around the screen
+     - continue clockwise around the screen (corner LEDs are counted in this index too)
    - **Reversed** - Enable if your LED strip runs counterclockwise from the viewer's perspective.
    - **Gap Length** - Number of inactive LEDs at the gap position (include in the corresponding edge's LED count). Set to0 for no gap.
    - **Gap Position** - LED index where the gap starts, counting from 0 at top-left, clockwise (same coordinate system as Input Position). For example, if Top=50 and Right=25, the start of the bottom edge is index75.
    - **Signal Delay (ms)** - Signed fine-tuning offset in milliseconds for the ambilight data sent to this WLED device. Positive values delay the data (LEDs react later); negative values advance it (LEDs react earlier). Applied on top of the global sync lead to correct per-device sync issues.
+   - **Corner LEDs (Top-left / Top-right / Bottom-right / Bottom-left)** - Number of LEDs that only bend around each corner of the screen. Count them on top of the edge counts, not inside them: with `Top=30`, `Top-left=2`, `Top-right=2` the top edge has 30 color-mapped LEDs plus 4 extra corner LEDs. Corner LEDs stay black and take no part in the color mapping, so the edges line up with the screen. Each corner sits just before the edge it leads into: `[top-left] Top [top-right] Right [bottom-right] Bottom [bottom-left] Left`. The LED count in WLED must be `Top + Right + Bottom + Left` plus all four corner counts; the config page shows that total under each mapping and updates it while you type.
 5. **Save** - Click the Save button at the bottom
 6. **Repeat** - Add more mappings as needed
 

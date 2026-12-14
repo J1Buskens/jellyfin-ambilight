@@ -729,6 +729,10 @@ the Free Software Foundation, either version 3 of the License, or
                 `;
                 wrapper.appendChild(checkboxContainer);
 
+                // Live total so the value can be matched against the LED count set in WLED.
+                var ledSummary = document.createElement('div');
+                ledSummary.style.cssText = 'font-size: 0.8em; opacity: 0.6; margin-top: 0.5em;';
+                wrapper.appendChild(ledSummary);
 
                 var gapLength = mapping.GapLength || 0;
                 var gapPosition = mapping.GapPosition || 0;
@@ -774,6 +778,59 @@ the Free Software Foundation, either version 3 of the License, or
                 gapSection.appendChild(gapBody);
                 wrapper.appendChild(gapSection);
 
+                var cornerTopLeft = mapping.TopLeftCornerLeds || 0;
+                var cornerTopRight = mapping.TopRightCornerLeds || 0;
+                var cornerBottomRight = mapping.BottomRightCornerLeds || 0;
+                var cornerBottomLeft = mapping.BottomLeftCornerLeds || 0;
+                var cornersConfigured = cornerTopLeft > 0 || cornerTopRight > 0 || cornerBottomRight > 0 || cornerBottomLeft > 0;
+
+                var cornerSection = document.createElement('div');
+                cornerSection.style.cssText = 'margin-top: 0.75em; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 0.5em;';
+
+                var cornerToggle = document.createElement('div');
+                cornerToggle.style.cssText = 'cursor: pointer; display: flex; align-items: center; gap: 0.5em; user-select: none; padding: 0.25em 0;';
+                cornerToggle.innerHTML = '<span style="font-size: 0.85em; opacity: 0.7;">&#9654;</span><span style="font-size: 0.9em; font-weight: 500;">Corners</span><span style="font-size: 0.8em; opacity: 0.5;">— LEDs that only bend around a corner; they stay black</span>';
+
+                var cornerBody = document.createElement('div');
+                cornerBody.style.cssText = 'display: none; padding-top: 0.5em;';
+                cornerBody.innerHTML = `
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75em;">
+                        <div>
+                            <label style="display: block; margin-bottom: 0.25em; font-size: 0.9em; opacity: 0.8;">Top-left corner LEDs</label>
+                            <input type="number" class="mapping-corner-tl emby-input" min="0" is="emby-input" />
+                        </div>
+                        <div>
+                            <label style="display: block; margin-bottom: 0.25em; font-size: 0.9em; opacity: 0.8;">Top-right corner LEDs</label>
+                            <input type="number" class="mapping-corner-tr emby-input" min="0" is="emby-input" />
+                        </div>
+                        <div>
+                            <label style="display: block; margin-bottom: 0.25em; font-size: 0.9em; opacity: 0.8;">Bottom-right corner LEDs</label>
+                            <input type="number" class="mapping-corner-br emby-input" min="0" is="emby-input" />
+                        </div>
+                        <div>
+                            <label style="display: block; margin-bottom: 0.25em; font-size: 0.9em; opacity: 0.8;">Bottom-left corner LEDs</label>
+                            <input type="number" class="mapping-corner-bl emby-input" min="0" is="emby-input" />
+                        </div>
+                    </div>
+                    <div style="font-size: 0.8em; opacity: 0.6; margin-top: 0.5em;">Counted on top of the edge counts, not inside them. Each corner sits just before the edge it leads into: [top-left] Top [top-right] Right [bottom-right] Bottom [bottom-left] Left, so the LED count in WLED must be the four edges plus all four corners.</div>
+                `;
+
+                var cornerArrow = cornerToggle.querySelector('span');
+                cornerToggle.addEventListener('click', function() {
+                    var open = cornerBody.style.display !== 'none';
+                    cornerBody.style.display = open ? 'none' : 'block';
+                    cornerArrow.innerHTML = open ? '&#9654;' : '&#9660;';
+                });
+
+                if (cornersConfigured) {
+                    cornerBody.style.display = 'block';
+                    cornerArrow.innerHTML = '&#9660;';
+                }
+
+                cornerSection.appendChild(cornerToggle);
+                cornerSection.appendChild(cornerBody);
+                wrapper.appendChild(cornerSection);
+
                 container.appendChild(wrapper);
                 
                 // Set values after elements are added to DOM (required for Jellyfin inputs)
@@ -786,6 +843,24 @@ the Free Software Foundation, either version 3 of the License, or
                 wrapper.querySelector('.mapping-reversed').checked = mapping.Reversed === true;
                 wrapper.querySelector('.mapping-gap-length').value = gapLength;
                 wrapper.querySelector('.mapping-gap-position').value = gapPosition;
+                wrapper.querySelector('.mapping-corner-tl').value = cornerTopLeft;
+                wrapper.querySelector('.mapping-corner-tr').value = cornerTopRight;
+                wrapper.querySelector('.mapping-corner-br').value = cornerBottomRight;
+                wrapper.querySelector('.mapping-corner-bl').value = cornerBottomLeft;
+
+                var ledCountInputs = ['.mapping-top', '.mapping-right', '.mapping-bottom', '.mapping-left',
+                    '.mapping-corner-tl', '.mapping-corner-tr', '.mapping-corner-br', '.mapping-corner-bl'];
+                function updateLedSummary() {
+                    var total = 0;
+                    ledCountInputs.forEach(function(selector) {
+                        total += parseInt(wrapper.querySelector(selector).value, 10) || 0;
+                    });
+                    ledSummary.textContent = total + ' LEDs are sent to this WLED instance (edges + corners). Set the same LED count in WLED.';
+                }
+                ledCountInputs.forEach(function(selector) {
+                    wrapper.querySelector(selector).addEventListener('input', updateLedSummary);
+                });
+                updateLedSummary();
             }
             
             document.getElementById('btnAddMapping').addEventListener('click', function() {
@@ -840,6 +915,10 @@ the Free Software Foundation, either version 3 of the License, or
                                 SignalDelayMs: parseInt(row.querySelector('.mapping-signal-delay').value) || 0,
                                 GapLength: parseInt(row.querySelector('.mapping-gap-length').value) || 0,
                                 GapPosition: parseInt(row.querySelector('.mapping-gap-position').value) || 0,
+                                TopLeftCornerLeds: parseInt(row.querySelector('.mapping-corner-tl').value) || 0,
+                                TopRightCornerLeds: parseInt(row.querySelector('.mapping-corner-tr').value) || 0,
+                                BottomRightCornerLeds: parseInt(row.querySelector('.mapping-corner-br').value) || 0,
+                                BottomLeftCornerLeds: parseInt(row.querySelector('.mapping-corner-bl').value) || 0,
                                 Reversed: row.querySelector('.mapping-reversed').checked === true
                             });
                             seen.add(key);
