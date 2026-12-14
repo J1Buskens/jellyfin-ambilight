@@ -70,6 +70,8 @@ jobs:
         # targetAbi is a floor, not a ceiling: Jellyfin drops a catalogue entry when
         # ApplicationVersion < targetAbi. 10.10.0.0 is the oldest ABI this plugin is built
         # against; current reports come from Jellyfin 12.x on the net8.0 target.
+        # guid must equal Plugin.Id (Plugin.cs) and the top-level "guid" in manifest.json, otherwise
+        # the loaded assembly, the package and the catalogue describe three different plugins.
         cat > "$STAGE/meta.json" <<EOF
         {
           "guid": "b3f6b4c7-0a3d-4bd4-a7e3-c8d5a0a1e3f0",
@@ -124,6 +126,18 @@ jobs:
         unzip -q "$ZIP" -d "$SIM/plugins/Ambilight_${VERSION}"
         test -f "$SIM/plugins/Ambilight_${VERSION}/Jellyfin.Plugin.Ambilight.dll"
         rm -rf "$SIM"
+        # The packaged meta.json must describe this build: same guid as Plugin.Id, same version as
+        # the tag. A drifted guid makes Jellyfin see package, catalogue and assembly as three
+        # different plugins; a drifted version leaves the update state stuck.
+        SRC_GUID=$(grep -Eo '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}' Plugin.cs | head -1 || true)
+        META=$(unzip -p "$ZIP" meta.json)
+        META_GUID=$(printf '%s' "$META" | grep -Eo '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}' | head -1 || true)
+        if [ -n "$SRC_GUID" ] && [ "$META_GUID" != "$SRC_GUID" ]; then
+          echo "::error::meta.json guid '${META_GUID}' does not match Plugin.Id '${SRC_GUID}'"; exit 1
+        fi
+        if ! printf '%s' "$META" | grep -Eq "\"version\"[[:space:]]*:[[:space:]]*\"${VERSION}\""; then
+          echo "::error::meta.json version does not match tag v${VERSION}"; exit 1
+        fi
         echo "Package layout OK: flat archive, assembly at the version-folder root"
     
     - name: Calculate checksum
@@ -155,6 +169,8 @@ jobs:
       run: |
         # Shared by both release-body branches. Install from the repository first: manual installs
         # into plugins/Ambilight/ (no version suffix) are a recurring source of broken plugins.
+        # The manifest URL follows the repository that published this release, so the instructions
+        # always point at the manifest that actually lists this asset.
         cat >> release_body.md <<'INSTALL'
 
         ---
@@ -165,7 +181,7 @@ jobs:
 
         1. Go to **Dashboard** → **Administration** → **Plugins** → **Repositories** → **Add Repository**
            - **Name:** `Ambilight`
-           - **URL:** `https://raw.githubusercontent.com/gabrielprat/jellyfin-ambilight/master/manifest.json`
+           - **URL:** `__MANIFEST_URL__`
         2. Save, open the **Catalog**, find **Ambilight**, click **Install**
         3. Restart Jellyfin
 
@@ -180,7 +196,7 @@ jobs:
            `Jellyfin.Plugin.Ambilight/` folder
         4. Start Jellyfin
 
-        ### Installed from the repository at v2.5.0 or earlier?
+        ### Installed from the repository before v2.6.0?
 
         Releases up to and including v2.5.0 shipped the payload one level too deep. The plugin still
         loads, but Disable/Uninstall in the Dashboard fail because Jellyfin's version folder holds no
@@ -198,6 +214,8 @@ jobs:
 
         See [INSTALLATION.md](https://github.com/${{ github.repository }}/blob/master/INSTALLATION.md) for the full guide.
         INSTALL
+        MANIFEST_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/master/manifest.json"
+        sed -i "s|__MANIFEST_URL__|${MANIFEST_URL}|g" release_body.md
         echo "" >> release_body.md
         echo "**MD5 Checksum:** \`${{ steps.checksum.outputs.CHECKSUM }}\`" >> release_body.md
     
@@ -236,7 +254,9 @@ jobs:
           CHANGELOG="\"See release notes at: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}\""
         fi
         
-        # Build new version object and prepend to existing versions (do not overwrite or duplicate)
+        # Prepend the new version and drop any stale entry for the same version. Order-preserving on
+        # purpose: unique_by() re-sorts the whole list lexicographically ("2.10.0" before "2.9.0")
+        # and would reshuffle the file on every release.
         # "version" is the exact tag value: it must match the AssemblyVersion baked into the build
         # above, otherwise Jellyfin's update detection never settles.
         # targetAbi is only a floor (older servers stop seeing the plugin); it never blocks newer ones.
@@ -248,7 +268,7 @@ jobs:
            --arg targetAbi "10.10.0.0" \
            '.[0].versions = [
              { version: $version, changelog: $changelog, targetAbi: $targetAbi, sourceUrl: $sourceUrl, checksum: $checksum, timestamp: $timestamp }
-           ] + .[0].versions | unique_by(.version)' \
+           ] + (.[0].versions | map(select(.version != $version)))' \
            manifest.json > manifest.json.tmp
         mv manifest.json.tmp manifest.json
         

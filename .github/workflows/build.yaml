@@ -71,9 +71,11 @@ jobs:
         fi
         # bin/Release/net8.0/Jellyfin.Plugin.Ambilight.runtimeconfig.json is deliberately not
         # packaged: Jellyfin hosts the plugin in its own process/runtime config.
+        # guid must equal Plugin.Id (Plugin.cs) and the top-level "guid" in manifest.json, otherwise
+        # the loaded assembly, the package and the catalogue describe three different plugins.
         cat > "$STAGE/meta.json" <<EOF
         {
-          "guid": "58838734-b323-4495-9cbb-ec9d3e880a7f",
+          "guid": "b3f6b4c7-0a3d-4bd4-a7e3-c8d5a0a1e3f0",
           "name": "Ambilight",
           "description": "Transform your Jellyfin viewing experience with synchronized ambient lighting via WLED",
           "overview": "Automatic ambilight effects for movies and TV shows with real-time WLED control",
@@ -118,6 +120,18 @@ jobs:
         unzip -q "$ZIP" -d "$SIM/plugins/Ambilight_${VERSION}"
         test -f "$SIM/plugins/Ambilight_${VERSION}/Jellyfin.Plugin.Ambilight.dll"
         rm -rf "$SIM"
+        # The packaged meta.json must describe this build: same guid as Plugin.Id, same version as
+        # the tag/release. A drifted guid makes Jellyfin see package, catalogue and assembly as three
+        # different plugins; a drifted version leaves the update state stuck.
+        SRC_GUID=$(grep -Eo '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}' Plugin.cs | head -1 || true)
+        META=$(unzip -p "$ZIP" meta.json)
+        META_GUID=$(printf '%s' "$META" | grep -Eo '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}' | head -1 || true)
+        if [ -n "$SRC_GUID" ] && [ "$META_GUID" != "$SRC_GUID" ]; then
+          echo "::error::meta.json guid '${META_GUID}' does not match Plugin.Id '${SRC_GUID}'"; exit 1
+        fi
+        if ! printf '%s' "$META" | grep -Eq "\"version\"[[:space:]]*:[[:space:]]*\"${VERSION}\""; then
+          echo "::error::meta.json version does not match release ${VERSION}"; exit 1
+        fi
         echo "Package layout OK: flat archive, assembly at the version-folder root"
     
     - name: Upload Release Asset

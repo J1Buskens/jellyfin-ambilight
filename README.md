@@ -274,8 +274,8 @@ rmdir Jellyfin.Plugin.Ambilight
 ```
 
 Do **not** delete the `meta.json` / `thumb.png` at the *root* of `Ambilight_<version>/` — those are
-written by Jellyfin and are what Disable/Uninstall read. Then start Jellyfin again. Releases after
-v2.5.0 ship a flat zip, so new installs are correct.
+written by Jellyfin and are what Disable/Uninstall read. Then start Jellyfin again. Releases from
+v2.6.0 ship a flat zip, so new installs are correct.
 
 To remove the plugin when **Uninstall** does nothing: stop the server, delete the whole
 `Ambilight_<version>/` folder (and any leftover `Ambilight/` folder), then start Jellyfin again.
