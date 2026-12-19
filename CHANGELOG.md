@@ -4,6 +4,15 @@ All notable changes to the Jellyfin Ambilight Plugin will be documented in this 
 
 ## [Unreleased]
 
+## [2.8.1] - 2026-12-20
+
+### Fixed
+- **Ambilight kept flickering after a plugin reload or Jellyfin restart — orphaned "zombie" players** — `AmbilightEntryPoint.StopAsync` cancelled only the extraction token and never touched the in-process playback players. Every plugin stop — a reload, an update, or Jellyfin's in-process `/System/Restart` — therefore left running broadcast loops detached and still streaming to WLED, while the per-session dictionary lost its reference to them, so no later "stop" could reach them. The next playback then interleaved a second stream on the same strip (visible flicker; two frame counters racing in the log), and only a full container/process restart cleared it. The player lifecycle is now orphan-proof:
+  - A **global registry** (`_activePlayers`) tracks every started player until its broadcast loop has *actually* exited; the player deregisters itself from a `finally` block, so a live player can never be forgotten.
+  - `StopAsync` now calls **`StopAllPlayers()`**, cancelling and awaiting every player and loading effect before the plugin shuts down.
+  - A **per-target safety net** stops any other live player already driving the same WLED `host:port` before a new one starts, so one strip can never carry two interleaved streams and a stray orphan self-heals on the next playback.
+  - Player start/stop and registry mutation are **serialized** under a lifecycle lock, closing the start/stop race that could drop a player reference.
+
 ## [2.8.0] - 2026-12-20
 
 ### Added
