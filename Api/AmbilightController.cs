@@ -101,8 +101,7 @@ public class AmbilightController : ControllerBase
                 return BadRequest(new { error = "LibraryManager not available" });
             }
 
-            var config = Plugin.Instance?.Configuration;
-            var dataFolder = string.IsNullOrWhiteSpace(config?.AmbilightDataFolder) ? "/data/ambilight" : config!.AmbilightDataFolder.Trim();
+            var dataFolder = AmbilightDataFolder.Resolve();
             var entryPoint = AmbilightEntryPoint.Instance;
             var results = new Dictionary<string, AmbilightStatusResponse>();
 
@@ -121,6 +120,7 @@ public class AmbilightController : ControllerBase
 
                 var binPath = Path.Combine(dataFolder, guid.ToString("N") + ".bin");
                 string? extractionStatus = null;
+                string? extractionError = null;
                 int extractionProgress = 0;
                 ulong extractionFramesCurrent = 0;
                 ulong extractionFramesTotal = 0;
@@ -128,14 +128,23 @@ public class AmbilightController : ControllerBase
 
                 if (entryPoint?.Storage != null)
                 {
-                    var ambiItem = entryPoint.Storage.GetItem(guid.ToString("N"));
+                    var storedId = guid.ToString("N");
+                    var ambiItem = entryPoint.Storage.GetItem(storedId);
                     if (ambiItem != null)
                     {
                         extractionStatus = ambiItem.ExtractionStatus;
+                        extractionError = ambiItem.ExtractionError;
                         extractionProgress = ambiItem.ExtractionProgress;
                         extractionFramesCurrent = ambiItem.ExtractionFramesCurrent;
                         extractionFramesTotal = ambiItem.ExtractionFramesTotal;
                         binaryFormat = ambiItem.BinaryFormat;
+                    }
+                    else if (entryPoint.Storage.TryGetWriteFailure(storedId, out var writeFailure))
+                    {
+                        // The metadata write never reached disk, so there is nothing to read back.
+                        // Report the failure instead of silence, which the manager renders as Pending.
+                        extractionStatus = "failed";
+                        extractionError = writeFailure;
                     }
                 }
 
@@ -156,6 +165,7 @@ public class AmbilightController : ControllerBase
                     BinaryPath = binPath,
                     BinarySize = System.IO.File.Exists(binPath) ? new FileInfo(binPath).Length : 0,
                     ExtractionStatus = extractionStatus,
+                    ExtractionError = extractionError,
                     ExtractionProgress = extractionProgress,
                     ExtractionFramesCurrent = extractionFramesCurrent,
                     ExtractionFramesTotal = extractionFramesTotal,
@@ -223,13 +233,13 @@ public class AmbilightController : ControllerBase
                 });
             }
 
-            var config = Plugin.Instance?.Configuration;
-            var dataFolder = string.IsNullOrWhiteSpace(config?.AmbilightDataFolder) ? "/data/ambilight" : config!.AmbilightDataFolder.Trim();
+            var dataFolder = AmbilightDataFolder.Resolve();
             var binPath = Path.Combine(dataFolder, guid.ToString("N") + ".bin");
 
             // Try to get extraction progress from storage
             var entryPoint = AmbilightEntryPoint.Instance;
             string? extractionStatus = null;
+            string? extractionError = null;
             int extractionProgress = 0;
             ulong extractionFramesCurrent = 0;
             ulong extractionFramesTotal = 0;
@@ -237,10 +247,12 @@ public class AmbilightController : ControllerBase
             
             if (entryPoint?.Storage != null)
             {
-                var ambiItem = entryPoint.Storage.GetItem(guid.ToString("N"));
+                var storedId = guid.ToString("N");
+                var ambiItem = entryPoint.Storage.GetItem(storedId);
                 if (ambiItem != null)
                 {
                     extractionStatus = ambiItem.ExtractionStatus;
+                    extractionError = ambiItem.ExtractionError;
                     extractionProgress = ambiItem.ExtractionProgress;
                     extractionFramesCurrent = ambiItem.ExtractionFramesCurrent;
                     extractionFramesTotal = ambiItem.ExtractionFramesTotal;
@@ -251,6 +263,14 @@ public class AmbilightController : ControllerBase
                     {
                         System.Diagnostics.Debug.WriteLine($"[Ambilight] API Status: Item {item.Name} is extracting at {extractionProgress}% ({extractionFramesCurrent}/{extractionFramesTotal})");
                     }
+                }
+                else if (entryPoint.Storage.TryGetWriteFailure(storedId, out var writeFailure))
+                {
+                    // The metadata write never reached disk, so there is nothing to read back.
+                    // Report the failure instead of silence, which the manager renders as Pending.
+                    extractionStatus = "failed";
+                    extractionError = writeFailure;
+                    System.Diagnostics.Debug.WriteLine($"[Ambilight] API Status: metadata write failed for {storedId}: {writeFailure}");
                 }
                 else
                 {
@@ -279,6 +299,7 @@ public class AmbilightController : ControllerBase
                 BinaryPath = binPath,
                 BinarySize = System.IO.File.Exists(binPath) ? new FileInfo(binPath).Length : 0,
                 ExtractionStatus = extractionStatus,
+                ExtractionError = extractionError,
                 ExtractionProgress = extractionProgress,
                 ExtractionFramesCurrent = extractionFramesCurrent,
                 ExtractionFramesTotal = extractionFramesTotal,
@@ -323,7 +344,15 @@ public class AmbilightController : ControllerBase
             {
                 return StatusCode(500, new { error = "Extraction task not found. Restart Jellyfin to register the task." });
             }
-            
+
+            // The task writes metadata and binaries into the data folder; if that folder cannot be
+            // written every item would fail silently. Report the reason instead of starting the task.
+            var folderProblem = AmbilightDataFolder.VerifyWritable();
+            if (folderProblem != null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError, new { error = folderProblem });
+            }
+
             // Check if task is already running
             if (extractionTask.State == TaskState.Running)
             {
@@ -392,6 +421,15 @@ public class AmbilightController : ControllerBase
             if (entryPoint == null)
             {
                 return StatusCode(500, new { error = "Ambilight service not running" });
+            }
+
+            // A data folder that cannot be written makes this extraction impossible, and the
+            // failure would otherwise be invisible: the metadata write is swallowed and the
+            // manager shows Pending forever. Report the reason instead of accepting the request.
+            var folderProblem = AmbilightDataFolder.VerifyWritable();
+            if (folderProblem != null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError, new { error = folderProblem });
             }
 
             // Trigger extraction asynchronously
@@ -483,8 +521,7 @@ public class AmbilightController : ControllerBase
                 return BadRequest(new { error = "Invalid item ID", itemId });
             }
 
-            var config = Plugin.Instance?.Configuration;
-            var dataFolder = string.IsNullOrWhiteSpace(config?.AmbilightDataFolder) ? "/data/ambilight" : config!.AmbilightDataFolder.Trim();
+            var dataFolder = AmbilightDataFolder.Resolve();
             var binPath = Path.Combine(dataFolder, guid.ToString("N") + ".bin");
 
             if (System.IO.File.Exists(binPath))
@@ -526,6 +563,13 @@ public class AmbilightStatusResponse
     /// "Sobel edge-weighted" or "Linear-light averaging". Null for non-AMb3 or missing files.
     /// </summary>
     public string? ExtractionLogic { get; set; }
+
+    /// <summary>
+    /// Why the extraction failed. Set from the stored metadata, or - when the metadata write
+    /// itself never reached disk - from the storage service's write-failure record, so an
+    /// unwritable data folder surfaces as a visible failure instead of silence.
+    /// </summary>
+    public string? ExtractionError { get; set; }
 }
 
 public class AmbilightExtractResponse

@@ -60,9 +60,18 @@ namespace Jellyfin.Plugin.Ambilight
         public List<string> ExcludedLibraryIds { get; set; } = new();
 
         /// <summary>
+        /// Default folder where ambilight binary files are stored. Filenames are {ItemId}.bin.
+        /// It lives under Jellyfin's own data directory, which is writable and persistently
+        /// mounted in every container flavour; creating a folder at the container root
+        /// (the old /data/ambilight default) is denied on read-only root filesystems and
+        /// non-root containers such as the TrueNAS app.
+        /// </summary>
+        public const string DefaultDataFolder = "/config/data/ambilight";
+
+        /// <summary>
         /// Folder where ambilight binary files are stored. Filenames are {ItemId}.bin.
         /// </summary>
-        public string AmbilightDataFolder { get; set; } = "/data/ambilight";
+        public string AmbilightDataFolder { get; set; } = DefaultDataFolder;
 
         // AMb3 extraction settings
         /// <summary>

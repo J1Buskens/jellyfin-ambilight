@@ -7,6 +7,7 @@
 // (at your option) any later version.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -26,6 +27,14 @@ public class AmbilightStorageService
     private readonly PluginConfiguration _config;
     private readonly Dictionary<string, (ulong current, ulong total)> _extractionProgressCache = new();
 
+    /// <summary>
+    /// Item id -> reason, for metadata writes that never reached disk (e.g. an unwritable data
+    /// folder). The disk is the source of truth, but when a write fails there is nothing to read
+    /// back, so the status API falls back to this map instead of reporting "no status" - which the
+    /// manager renders as Pending and hides the failure completely.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, string> _writeFailures = new(StringComparer.OrdinalIgnoreCase);
+
     public AmbilightStorageService(ILogger<AmbilightStorageService> logger, PluginConfiguration config)
     {
         _logger = logger;
@@ -38,7 +47,7 @@ public class AmbilightStorageService
     private string GetDataFolder()
     {
         var folder = Config.AmbilightDataFolder?.Trim();
-        return string.IsNullOrEmpty(folder) ? "/data/ambilight" : folder;
+        return string.IsNullOrEmpty(folder) ? PluginConfiguration.DefaultDataFolder : folder;
     }
 
     public static string GetCurrentPluginVersion()
@@ -142,13 +151,26 @@ public class AmbilightStorageService
                 WriteIndented = true
             });
             File.WriteAllText(metadataPath, json);
+            _writeFailures.TryRemove(item.Id, out _);
         }
         catch (Exception ex)
         {
+            _writeFailures[item.Id] = ex.Message;
             _logger.LogError(ex, "Failed to write ambilight metadata for item {ItemId}", item.Id);
         }
     }
-    
+
+    /// <summary>
+    /// Gets the reason the last metadata write for <paramref name="itemId"/> failed, if it did.
+    /// Returns false when the write succeeded or never failed.
+    /// </summary>
+    public bool TryGetWriteFailure(string itemId, out string reason)
+    {
+        reason = string.Empty;
+        if (string.IsNullOrEmpty(itemId)) return false;
+        return _writeFailures.TryGetValue(itemId, out reason!);
+    }
+
     public void UpdateExtractionProgress(string itemId, ulong currentFrame, ulong totalFrames)
     {
         // Update in-memory cache only - avoid expensive disk I/O on every progress update

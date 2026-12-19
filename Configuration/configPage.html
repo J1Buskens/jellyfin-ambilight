@@ -125,7 +125,7 @@ the Free Software Foundation, either version 3 of the License, or
                     <div class="inputContainer" style="margin-top: 1.5em;">
                         <label class="inputLabel inputLabelUnfocused" for="AmbilightDataFolder">Ambilight data folder</label>
                         <div style="display: flex; gap: 0.5em; align-items: center;">
-                            <input id="AmbilightDataFolder" type="text" is="emby-input" placeholder="/data/ambilight" style="flex: 1;" />
+                            <input id="AmbilightDataFolder" type="text" is="emby-input" placeholder="/config/data/ambilight" style="flex: 1;" />
                             <button type="button" id="btnBrowseDataFolder" is="emby-button" class="raised button-submit emby-button">Browse</button>
                         </div>
                         <div class="fieldDescription">Folder where binary files are stored (filenames: ItemId.bin). Use Browse to pick a folder.</div>
@@ -134,7 +134,7 @@ the Free Software Foundation, either version 3 of the License, or
                         <div style="max-width: 500px; margin: 2em auto; background: var(--bg); padding: 1.5em; border-radius: 8px;">
                             <h3 style="margin-top: 0;">Select folder</h3>
                             <div style="margin-bottom: 0.5em;">
-                                <input type="text" id="folderBrowserPath" is="emby-input" style="margin-bottom: 0.5em;" placeholder="e.g. /data/ambilight" />
+                                <input type="text" id="folderBrowserPath" is="emby-input" style="margin-bottom: 0.5em;" placeholder="e.g. /config/data/ambilight" />
                             </div>
                             <div id="folderBrowserList" style="max-height: 300px; overflow-y: auto; margin-bottom: 1em;"></div>
                             <div style="display: flex; gap: 0.5em;">
@@ -313,7 +313,7 @@ the Free Software Foundation, either version 3 of the License, or
                         document.querySelector('#ExtractionPriority').value = config.ExtractionPriority || 'newest_first';
                         document.querySelector('#MaxConcurrentExtractions').value = config.MaxConcurrentExtractions || 1;
                         document.querySelector('#HardwareAcceleration').value = config.HardwareAcceleration || 'auto';
-                        document.querySelector('#AmbilightDataFolder').value = config.AmbilightDataFolder || '/data/ambilight';
+                        document.querySelector('#AmbilightDataFolder').value = config.AmbilightDataFolder || '/config/data/ambilight';
                         document.querySelector('#AmbilightSmoothSeconds').value = (config.AmbilightSmoothSeconds != null ? config.AmbilightSmoothSeconds : 0.06);
                         document.querySelector('#Debug').checked = config.Debug === true;
 
@@ -349,7 +349,7 @@ the Free Software Foundation, either version 3 of the License, or
                     config.ExtractionPriority = document.querySelector('#ExtractionPriority').value;
                     config.MaxConcurrentExtractions = parseInt(document.querySelector('#MaxConcurrentExtractions').value) || 1;
                     config.HardwareAcceleration = document.querySelector('#HardwareAcceleration').value || 'auto';
-                    config.AmbilightDataFolder = document.querySelector('#AmbilightDataFolder').value || '/data/ambilight';
+                    config.AmbilightDataFolder = document.querySelector('#AmbilightDataFolder').value || '/config/data/ambilight';
                     config.AmbilightSmoothSeconds = parseFloat(document.querySelector('#AmbilightSmoothSeconds').value || '0.06');
                     config.Debug = document.querySelector('#Debug').checked === true;
 
@@ -427,7 +427,7 @@ the Free Software Foundation, either version 3 of the License, or
                         ApiClient.getJSON(drivesUrl).then(function (entries) {
                             listEl.innerHTML = '';
                             if (!entries || entries.length === 0) {
-                                listEl.appendChild(document.createTextNode('No drives found. Type the path above (e.g. /data/ambilight) and click Select this folder.'));
+                                listEl.appendChild(document.createTextNode('No drives found. Type the path above (e.g. /config/data/ambilight) and click Select this folder.'));
                                 return;
                             }
                             entries.forEach(function (e) {
@@ -438,7 +438,7 @@ the Free Software Foundation, either version 3 of the License, or
                             });
                         }).catch(function (err) {
                             listEl.innerHTML = '';
-                            listEl.appendChild(document.createTextNode('Could not load drives. Type the path above (e.g. /data/ambilight) and click Select.'));
+                            listEl.appendChild(document.createTextNode('Could not load drives. Type the path above (e.g. /config/data/ambilight) and click Select.'));
                         });
                         return;
                     }
@@ -487,7 +487,7 @@ the Free Software Foundation, either version 3 of the License, or
                 });
 
                 document.getElementById('folderBrowserSelect').addEventListener('click', function () {
-                    dataFolderInput.value = (pathInput.value || currentBrowsePath || '').trim() || '/data/ambilight';
+                    dataFolderInput.value = (pathInput.value || currentBrowsePath || '').trim() || '/config/data/ambilight';
                     modal.style.display = 'none';
                 });
 
@@ -1490,7 +1490,12 @@ the Free Software Foundation, either version 3 of the License, or
                     statusIcon = 'error';
                     statusText = 'Failed';
                     statusColor = '#ef4444';
-                    statusHtml = '<span class="material-icons" style="color:' + statusColor + ';vertical-align:middle;font-size:1.2em;">' + statusIcon + '</span> ' + statusText;
+                    // Show why: an unwritable data folder, a missing file, ffmpeg. Without the
+                    // reason this row is indistinguishable from "not started yet".
+                    var failReason = status.ExtractionError || '';
+                    var failAttr = failReason ? ' title="' + escapeHtml(failReason).replace(/"/g, '&quot;') + '"' : '';
+                    var failInline = failReason ? ' — ' + escapeHtml(failReason.length > 80 ? failReason.slice(0, 80) + '...' : failReason) : '';
+                    statusHtml = '<span class="material-icons" style="color:' + statusColor + ';vertical-align:middle;font-size:1.2em;">' + statusIcon + '</span><span' + failAttr + '>' + statusText + failInline + '</span>';
                 } else if (status && status.HasBinary) {
                     statusIcon = 'check_circle';
                     statusText = 'Extracted';
@@ -1643,6 +1648,17 @@ the Free Software Foundation, either version 3 of the License, or
                 return row;
             }
 
+            // Pull the reason out of a failed API call so the toast can show it instead of a
+            // generic message: an unwritable data folder is the usual cause and it is fixable.
+            async function readApiError(response, fallback) {
+                try {
+                    var body = await response.json();
+                    var msg = body && (body.error || body.Error || body.message || body.Message);
+                    if (msg) return String(msg);
+                } catch (e) { /* non-JSON error body */ }
+                return fallback || ('HTTP ' + response.status);
+            }
+
             async function extractVideo(itemId, itemName, button) {
                 try {
                     button.disabled = true;
@@ -1672,11 +1688,11 @@ the Free Software Foundation, either version 3 of the License, or
                         showToast('Extraction started for: ' + itemName);
                         setTimeout(function() { pollProgress(); }, 500);
                     } else {
-                        throw new Error('Failed to start extraction');
+                        throw new Error(await readApiError(response, 'Failed to start extraction'));
                     }
                 } catch (error) {
                     console.error('Error extracting video:', error);
-                    showToast('Failed to extract: ' + itemName);
+                    showToast('Failed to extract ' + itemName + ': ' + error.message);
                     button.disabled = false;
                     button.textContent = 'Extract';
                 }
@@ -1772,7 +1788,7 @@ the Free Software Foundation, either version 3 of the License, or
                         // Refresh the list to show updated status
                         setTimeout(function() { loadLibrary(); }, 1000);
                     } else {
-                        throw new Error('Failed to start batch extraction');
+                        throw new Error(await readApiError(response, 'Failed to start batch extraction'));
                     }
                 } catch (error) {
                     console.error('Error starting batch extraction:', error);

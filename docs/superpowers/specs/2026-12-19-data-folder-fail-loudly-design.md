@@ -1,7 +1,7 @@
 # Data folder: fail loudly, and a writable default
 
 Date: 2026-12-19
-Status: proposed — awaiting approval
+Status: approved, implemented (build clean; live-server verification pending a v2.6.1 release)
 Repo: `J1Buskens/jellyfin-ambilight`, branch `master`
 
 ## Intent and the why
@@ -112,18 +112,24 @@ The user cannot learn from the UI that their data folder is unwritable.
 - The probe costs one tiny file write per extract click; on a slow network mount that is
   still negligible next to spawning ffmpeg.
 
-## What's left to the builder
+## Builder calls (settled during implementation)
 
-- Probe file name: must not collide with `{itemId}.bin` or `{itemId}.ambilight.json`
-  (e.g. `.ambilight-write-probe-{guid}.tmp`), and must be deleted on both success and failure.
-- Response shape for the 500: reuse `AmbilightExtractResponse` or stay with the anonymous
-  `{ error, detail }` the other BadRequest paths use — keep it consistent with those.
-- Inline truncation length for the error text in the row.
+- Probe file name: `.ambilight-write-probe-{guid:N}.tmp` inside the data folder, deleted in a
+  `finally` so it does not survive a failure. It cannot collide with `{itemId}.bin` or
+  `{itemId}.ambilight.json`.
+- Response shape: the anonymous `{ error }` the other failure paths in the controller already
+  use, with the folder path appended to the message so the user can see *which* path failed.
+- The probe lives in one place, `Services/AmbilightDataFolder.cs` (`Resolve()` + `VerifyWritable()`),
+  so the controller and the startup check cannot drift.
+- Inline truncation: 80 characters, full text in the `title` tooltip.
+- `ClearWriteFailure` was dropped: a successful write already removes the recorded failure, so
+  the method had no caller.
 
 ## Verification
 
 - Repo gate: `dotnet clean --configuration Release && dotnet restore && dotnet build --no-restore --configuration Release`
-  → 0 warnings, 0 errors. There is no test suite.
-- Manual, after a v2.6.1 release on the reporting user's server: point the setting at an
-  unwritable path, click Extract, confirm a 500 carrying the reason and a Failed row that
-  shows it; point it back at `/config/data/ambilight` and confirm an extraction completes.
+  → **0 warnings, 0 errors** (done 2026-12-19). There is no test suite.
+- Still to do, after a v2.6.1 release on the reporting user's server: point the setting at an
+  unwritable path, click Extract, confirm a 500 carrying the reason and a Failed row that shows
+  it; point it back at `/config/data/ambilight` and confirm an extraction completes.
+  The 2026-12-19 incident itself is the reproduction: `/data/ambilight` on the TrueNAS app.

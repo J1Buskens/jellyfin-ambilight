@@ -63,7 +63,7 @@
 ## Storage layout
 
 ```
-{AmbilightDataFolder}/          (default: /data/ambilight)
+{AmbilightDataFolder}/          (default: /config/data/ambilight)
 ├── {itemId}.ambilight.json     (metadata)
 └── {itemId}.bin                (AMb2 or AMb3 binary data)
 ```

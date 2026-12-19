@@ -81,6 +81,14 @@ public class AmbilightEntryPoint : IHostedService
 
         _storage = new AmbilightStorageService(storageLogger, _config);
         _storage.CleanupStuckExtractions();
+
+        // Surface an unwritable data folder at boot. Without this the first Extract click fails
+        // silently (the metadata write is swallowed) and the manager only ever shows Pending.
+        var folderProblem = AmbilightDataFolder.VerifyWritable();
+        if (folderProblem != null)
+        {
+            _logger.LogWarning("[Ambilight] Data folder is not writable: {Problem}. Extraction will fail until AmbilightDataFolder points at a writable path.", folderProblem);
+        }
         
         var extractorCore = new AmbilightInProcessExtractor(extractorCoreLogger, _config);
         _extractor = new AmbilightExtractorService(extractorLogger, _libraryManager, _storage, _config, extractorCore);

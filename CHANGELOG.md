@@ -4,6 +4,16 @@ All notable changes to the Jellyfin Ambilight Plugin will be documented in this 
 
 ## [Unreleased]
 
+### Fixed
+- **An unwritable data folder no longer fails silently** — The default folder `/data/ambilight` cannot be created at the container root on read-only root filesystems or non-root containers (the TrueNAS Jellyfin app, for example). Every metadata write then failed with `UnauthorizedAccessException`, the exception was swallowed by the storage service, no status ever reached disk, and the extraction manager showed the item as **Pending** forever while the API still answered `202 Extraction started in background`. Now:
+  - `POST /Ambilight/Extract/{itemId}` and `POST /Ambilight/ExtractAllPending` verify the data folder is writable before starting anything and return the real reason (HTTP 500) instead of accepting the request.
+  - The storage service records metadata writes that never reached disk, and both status endpoints report them as `failed` with the reason, so a dead extraction can never render as Pending.
+  - The manager's Failed row shows the reason (truncated inline, full text as a tooltip), and the extract toasts surface the server's message.
+  - The server log warns at startup when the data folder is not writable, instead of only on the first extract click.
+
+### Changed
+- **Default data folder is `/config/data/ambilight`** — Jellyfin's own data directory, which is writable and persistently mounted in every container flavour, and which the README/INSTALLATION Docker instructions already told users to mount. Configurations with an explicit folder keep it; `PluginConfiguration.DefaultDataFolder` is now the single source of truth for the default.
+
 ## [2.6.0] - 2026-12-14
 
 ### Added
