@@ -39,6 +39,19 @@ public class AmbilightPlaybackService
     private readonly ConcurrentDictionary<string, List<AmbilightInProcessPlayer>> _sessionPlayers = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _loadingEffectCancellations = new();
 
+    // Global registry of every player that has been started and has not yet ACTUALLY exited, keyed by
+    // player instance. _sessionPlayers can lose a reference under a start/stop race, but a live player is
+    // always present here, so StopAllPlayers (plugin shutdown/reload) and the per-target safety net can
+    // always reach it. This is what makes an orphaned "zombie" player impossible: a player is deregistered
+    // only when its broadcast loop truly exits (see AmbilightInProcessPlayer.OnExited).
+    private readonly ConcurrentDictionary<AmbilightInProcessPlayer, ActivePlayerInfo> _activePlayers = new();
+
+    // Guards every mutation of _sessionPlayers and _activePlayers. Blocking player.Stop() calls are made
+    // OUTSIDE this lock so a slow-exiting player can never stall lifecycle work for other sessions.
+    private readonly object _lifecycleLock = new();
+
+    private readonly record struct ActivePlayerInfo(string SessionId, string Target);
+
     public AmbilightPlaybackService(
         ILogger<AmbilightPlaybackService> logger,
         ISessionManager sessionManager,
@@ -361,16 +374,34 @@ public class AmbilightPlaybackService
     {
         try
         {
+            // Stop this session's previous players first (atomic removal from the session dict).
             StopPlayersForSession(sessionId);
 
             var players = new List<AmbilightInProcessPlayer>();
-            
+
             foreach (var mapping in targets)
             {
+                var target = mapping.Host + ":" + AmbilightInProcessPlayer.WledUdpPort;
+
+                // Safety net: one WLED strip must never have two live broadcast streams. Stop any other
+                // player already targeting this host:port (e.g. an orphan from a previous session or a
+                // start/stop race) before adding ours. Because every live player is in the global registry,
+                // this always finds it — two-players-on-one-strip becomes impossible.
+                StopPlayersForTarget(target);
+
                 var player = new AmbilightInProcessPlayer(_logger, Config);
+                player.OnExited = OnPlayerExited;
+
+                // Register BEFORE starting, so a player that exits immediately (e.g. the binary vanishes
+                // mid-flight) is still deregistered cleanly by OnExited instead of leaking in the registry.
+                lock (_lifecycleLock)
+                {
+                    _activePlayers[player] = new ActivePlayerInfo(sessionId, target);
+                }
+
                 player.Start(sessionId, binPath, mapping, startSeconds, loadingEffectCts);
                 players.Add(player);
-                
+
                 if (Config.Debug)
                 {
                     int totalLeds = LedLayout.PhysicalLedCount(mapping);
@@ -380,8 +411,11 @@ public class AmbilightPlaybackService
                         LedLayout.CornerLedCount(mapping), Math.Max(0, mapping.TailLeds));
                 }
             }
-            
-            _sessionPlayers[sessionId] = players;
+
+            lock (_lifecycleLock)
+            {
+                _sessionPlayers[sessionId] = players;
+            }
             return true;
         }
         catch (Exception ex)
@@ -407,22 +441,126 @@ public class AmbilightPlaybackService
         }
     }
 
-        private void StopPlayersForSession(string sessionId)
+    private void StopPlayersForSession(string sessionId)
     {
-        if (!_sessionPlayers.TryRemove(sessionId, out var players) || players.Count == 0)
+        List<AmbilightInProcessPlayer>? removed;
+        lock (_lifecycleLock)
+        {
+            _sessionPlayers.TryRemove(sessionId, out removed);
+        }
+
+        if (removed == null || removed.Count == 0)
         {
             return;
         }
 
-        foreach (var player in players)
+        // Stop OUTSIDE the lifecycle lock: player.Stop() can block up to its timeout waiting for the
+        // broadcast loop to observe cancellation. Each player deregisters itself from _activePlayers via
+        // OnExited as it actually finishes, so the global registry never goes stale and other sessions
+        // are never stalled by a slow exit.
+        foreach (var player in removed)
         {
-            player.Stop();
-            player.Dispose();
+            try
+            {
+                player.Stop();
+                player.Dispose();
+            }
+            catch
+            {
+                // ignore — best-effort shutdown of an individual player
+            }
         }
-        
+
         if (Config.Debug)
         {
-            _logger.LogInformation("[Ambilight] Stopped {Count} in-process player(s) for session {SessionId}", players.Count, sessionId);
+            _logger.LogInformation("[Ambilight] Stopped {Count} in-process player(s) for session {SessionId}", removed.Count, sessionId);
         }
+    }
+
+    /// <summary>
+    /// Deregisters a player from the global registry once its broadcast loop has actually exited.
+    /// Idempotent (ConcurrentDictionary.TryRemove) and never throws, so it is safe to invoke from the
+    /// player's finally block on any exit path.
+    /// </summary>
+    private void OnPlayerExited(AmbilightInProcessPlayer player)
+    {
+        _activePlayers.TryRemove(player, out _);
+    }
+
+    /// <summary>
+    /// Safety net: stop every live player already broadcasting to the given WLED host:port. Guarantees a
+    /// single strip is never driven by two interleaved streams (the flicker bug) and self-heals an orphan
+    /// left behind by a start/stop race. Iterates a snapshot of the global registry, so it is safe to call
+    /// while the registry is mutated elsewhere. Blocking stops happen without holding the lifecycle lock.
+    /// </summary>
+    private void StopPlayersForTarget(string target)
+    {
+        foreach (var kvp in _activePlayers.ToArray())
+        {
+            if (kvp.Value.Target != target)
+            {
+                continue;
+            }
+
+            try
+            {
+                if (Config.Debug)
+                {
+                    _logger.LogInformation("[Ambilight] Safety net: stopping existing player on {Target} before starting a new one", target);
+                }
+                kvp.Key.Stop();
+                kvp.Key.Dispose();
+            }
+            catch
+            {
+                // ignore — best-effort
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stops every live player and loading effect across all sessions. Called from the plugin's StopAsync
+    /// so a plugin stop/reload/update can never orphan a running broadcast loop (the zombie flicker).
+    /// Each player is cancelled and given a bounded wait to actually exit; players deregister themselves
+    /// via OnExited. Safe to call when nothing is running.
+    /// </summary>
+    public void StopAllPlayers()
+    {
+        // Cancel any in-flight loading effects first so the strip does not stay in the spinner.
+        foreach (var sessionId in _loadingEffectCancellations.Keys.ToArray())
+        {
+            StopLoadingEffect(sessionId);
+        }
+
+        var live = _activePlayers.ToArray();
+        if (live.Length == 0)
+        {
+            lock (_lifecycleLock)
+            {
+                _sessionPlayers.Clear();
+            }
+            return;
+        }
+
+        foreach (var kvp in live)
+        {
+            try
+            {
+                kvp.Key.Stop();
+                kvp.Key.Dispose();
+            }
+            catch
+            {
+                // ignore — best-effort shutdown
+            }
+        }
+
+        lock (_lifecycleLock)
+        {
+            _activePlayers.Clear();
+            _sessionPlayers.Clear();
+        }
+
+        _logger.LogInformation("[Ambilight] Stopped all {Count} in-process player(s) during shutdown", live.Length);
     }
 }

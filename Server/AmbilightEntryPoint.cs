@@ -126,6 +126,19 @@ public class AmbilightEntryPoint : IHostedService
         _libraryManager.ItemUpdated -= OnItemUpdated;
         _libraryManager.ItemRemoved -= OnItemRemoved;
 
+        // Critical: stop every running player before the plugin shuts down. Without this, a plugin
+        // stop/reload/update (including Jellyfin's in-process /System/Restart) orphans the broadcast
+        // loops — they keep streaming to WLED forever and interleave with the next playback (the
+        // zombie flicker). StopAllPlayers cancels each player and waits for it to actually exit.
+        try
+        {
+            _playback?.StopAllPlayers();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[Ambilight] Error stopping players during shutdown");
+        }
+
         _cts?.Dispose();
 
         return Task.CompletedTask;

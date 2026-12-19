@@ -42,6 +42,14 @@ public sealed class AmbilightInProcessPlayer : IDisposable
     private Task? _playTask;
     private CancellationTokenSource? _loadingEffectCts;
 
+    /// <summary>
+    /// Invoked when the broadcast loop has <b>actually</b> exited (normal EOF, cancellation, or error),
+    /// after the blanking pass. The playback service uses this to deregister the player from the global
+    /// registry so a live player can never be forgotten — the root cause of the zombie/orphan flicker
+    /// (detached players that outlived a plugin reload or restart and kept streaming to WLED).
+    /// </summary>
+    public Action<AmbilightInProcessPlayer>? OnExited { get; set; }
+
     // Shared state controlled by PlaybackService via SetPaused/Seek while RunAsync is looping.
     private readonly object _stateLock = new();
     private bool _isPaused;
@@ -858,6 +866,14 @@ public sealed class AmbilightInProcessPlayer : IDisposable
             {
                 _logger.LogError(ex, "[Ambilight] In-process player error for session {SessionId}", sessionId);
             }
+        }
+        finally
+        {
+            // Tell the playback service this player has truly finished, whether it ended at EOF, was
+            // cancelled, or errored. Runs after the blanking pass so the strip is already dark by the
+            // time we deregister. Wrapped in try/catch so cleanup can never throw out of RunAsync.
+            try { OnExited?.Invoke(this); }
+            catch { /* ignore — deregistration must not crash the player */ }
         }
     }
 
