@@ -669,8 +669,10 @@ public sealed class AmbilightInProcessExtractor
                 }
                 else
                 {
+                    // No literal quotes around {Name}: Jellyfin's log renderer already wraps
+                    // string values in double quotes, so adding our own doubles them up.
                     _logger.LogInformation(
-                        "[Ambilight] Extractor: letterbox crop for \"{Name}\": top {Top} / bottom {Bottom} / left {Left} / right {Right} of {Width}x{Height}",
+                        "[Ambilight] Extractor: letterbox crop for {Name}: top {Top} / bottom {Bottom} / left {Left} / right {Right} of {Width}x{Height}",
                         Path.GetFileNameWithoutExtension(videoPath),
                         crop.top, crop.bottom, crop.left, crop.right,
                         ExtractWidth, ExtractHeight);
