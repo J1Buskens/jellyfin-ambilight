@@ -148,7 +148,7 @@ public class AmbilightPlaybackService
                 foreach (var mapping in targets)
                 {
                     int ledCount = LedLayout.PhysicalLedCount(mapping);
-                    _ = AmbilightInProcessPlayer.SendFailureFlashAsync(mapping.Host, AmbilightInProcessPlayer.WledUdpPort, ledCount, _logger);
+                    _ = AmbilightInProcessPlayer.SendFailureFlashAsync(mapping.Host, AmbilightInProcessPlayer.WledUdpPort, ledCount, LedLayout.MappedLedCount(mapping), _logger);
                 }
                 return;
             }
@@ -167,7 +167,7 @@ public class AmbilightPlaybackService
                         mapping.Host, AmbilightInProcessPlayer.WledUdpPort, ledCount);
                 }
                 
-                _ = AmbilightInProcessPlayer.SendLoadingEffectAsync(mapping.Host, AmbilightInProcessPlayer.WledUdpPort, ledCount, _logger, loadingCts.Token);
+                _ = AmbilightInProcessPlayer.SendLoadingEffectAsync(mapping.Host, AmbilightInProcessPlayer.WledUdpPort, ledCount, LedLayout.MappedLedCount(mapping), _logger, loadingCts.Token);
             }
             
             if (debug)
@@ -191,7 +191,7 @@ public class AmbilightPlaybackService
                 foreach (var mapping in targets)
                 {
                     int totalLeds = LedLayout.PhysicalLedCount(mapping);
-                    _ = AmbilightInProcessPlayer.SendFailureFlashAsync(mapping.Host, AmbilightInProcessPlayer.WledUdpPort, totalLeds, _logger);
+                    _ = AmbilightInProcessPlayer.SendFailureFlashAsync(mapping.Host, AmbilightInProcessPlayer.WledUdpPort, totalLeds, LedLayout.MappedLedCount(mapping), _logger);
                 }
             }
         }
@@ -374,10 +374,10 @@ public class AmbilightPlaybackService
                 if (Config.Debug)
                 {
                     int totalLeds = LedLayout.PhysicalLedCount(mapping);
-                    _logger.LogInformation("[Ambilight] Started player for session {SessionId} → {Host}:{Port} ({Leds} LEDs: T{Top} B{Bottom} L{Left} R{Right} corners {Corners})",
+                    _logger.LogInformation("[Ambilight] Started player for session {SessionId} → {Host}:{Port} ({Leds} LEDs: T{Top} B{Bottom} L{Left} R{Right} corners {Corners} tail {Tail})",
                         sessionId, mapping.Host, AmbilightInProcessPlayer.WledUdpPort, totalLeds,
                         mapping.TopLedCount, mapping.BottomLedCount, mapping.LeftLedCount, mapping.RightLedCount,
-                        LedLayout.CornerLedCount(mapping));
+                        LedLayout.CornerLedCount(mapping), Math.Max(0, mapping.TailLeds));
                 }
             }
             

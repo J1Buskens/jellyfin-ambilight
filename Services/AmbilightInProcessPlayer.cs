@@ -381,11 +381,14 @@ public sealed class AmbilightInProcessPlayer : IDisposable
             // payload matches WLED's LED count, but map to no source LED and stay black.
             int[] srcIndexMap = LedLayout.BuildSourceIndexMap(mapping, tgtTop, tgtRight, tgtBottom, tgtLeft, totalSrc);
             int totalTgt = srcIndexMap.Length;
+            // Tail LEDs are appended to the finished mapped frame as zeros: never mapped, never
+            // rotated/reversed, always black. See DeviceMapping.TailLeds.
+            int tailLeds = Math.Max(0, mapping.TailLeds);
 
             if (cfg.Debug)
             {
-                _logger.LogInformation("[Ambilight] Playing {Path} → {Host}:{Port} (src {Src} LEDs → tgt {Tgt} LEDs, {Corners} corner LEDs unmapped)",
-                    binPath, mapping.Host, WledUdpPort, totalSrc, totalTgt, LedLayout.CornerLedCount(mapping));
+                _logger.LogInformation("[Ambilight] Playing {Path} → {Host}:{Port} (src {Src} LEDs → tgt {Tgt} LEDs, {Corners} corner + {Tail} tail LEDs unmapped)",
+                    binPath, mapping.Host, WledUdpPort, totalSrc, totalTgt, LedLayout.CornerLedCount(mapping), tailLeds);
             }
 
             if (cfg.Debug)
@@ -805,6 +808,15 @@ public sealed class AmbilightInProcessPlayer : IDisposable
                     }
                 }
 
+                if (tailLeds > 0)
+                {
+                    // Append the always-black tail after every transform, so it stays pinned to
+                    // the end of the strip regardless of rotation or reversal.
+                    var withTail = new byte[frameToSend.Length + tailLeds * bytesPerLed];
+                    Buffer.BlockCopy(frameToSend, 0, withTail, 0, frameToSend.Length);
+                    frameToSend = withTail;
+                }
+
                 try
                 {
                     await udp.SendAsync(frameToSend, frameToSend.Length).ConfigureAwait(false);
@@ -825,7 +837,7 @@ public sealed class AmbilightInProcessPlayer : IDisposable
             // Blank on exit
             if (totalTgt > 0 && bytesPerLed > 0)
             {
-                var zeroes = new byte[totalTgt * bytesPerLed];
+                var zeroes = new byte[(totalTgt + tailLeds) * bytesPerLed];
                 for (int i = 0; i < 3; i++)
                 {
                     try
@@ -891,10 +903,12 @@ public sealed class AmbilightInProcessPlayer : IDisposable
     }
 
     /// <summary>
-    /// Send a loading effect to WLED: rotating ochre segment around the LED strip.
+    /// Send a loading effect to WLED: rotating ochre segment around the mapped part of the LED strip.
+    /// The payload spans <paramref name="totalLeds"/> LEDs so the buffer covers tail LEDs too, but the
+    /// segment only animates the first <paramref name="mappedLeds"/> (edges + corners) — the tail stays black.
     /// Returns a cancellation task that should be cancelled when loading completes or fails.
     /// </summary>
-    public static Task SendLoadingEffectAsync(string host, int port, int totalLeds, ILogger logger, CancellationToken cancellationToken)
+    public static Task SendLoadingEffectAsync(string host, int port, int totalLeds, int mappedLeds, ILogger logger, CancellationToken cancellationToken)
     {
         return Task.Run(async () =>
         {
@@ -917,9 +931,12 @@ public sealed class AmbilightInProcessPlayer : IDisposable
 
                 // Ochre/amber color (RGB: 204, 119, 34)
                 byte r = 204, g = 119, b = 34;
-                int segmentSize = Math.Max(totalLeds / 8, 5); // 1/8 of strip or minimum 5 LEDs
                 int bytesPerLed = 3; // RGB
-                
+                // Animation range: the mapped LEDs only. A degenerate (empty) layout falls back to
+                // the whole payload — there is nothing to protect in that case.
+                int animLeds = mappedLeds > 0 ? Math.Min(mappedLeds, totalLeds) : totalLeds;
+                int segmentSize = Math.Max(animLeds / 8, 5); // 1/8 of the mapped strip or minimum 5 LEDs
+
                 var frame = new byte[totalLeds * bytesPerLed];
                 int rotation = 0;
 
@@ -930,10 +947,10 @@ public sealed class AmbilightInProcessPlayer : IDisposable
                     // Clear frame
                     Array.Clear(frame, 0, frame.Length);
 
-                    // Draw rotating segment
+                    // Draw rotating segment (within the mapped region; the tail stays black)
                     for (int i = 0; i < segmentSize; i++)
                     {
-                        int ledIndex = (rotation + i) % totalLeds;
+                        int ledIndex = animLeds > 0 ? (rotation + i) % animLeds : 0;
                         int offset = ledIndex * bytesPerLed;
                         frame[offset] = r;
                         frame[offset + 1] = g;
@@ -942,7 +959,7 @@ public sealed class AmbilightInProcessPlayer : IDisposable
 
                     await udp.SendAsync(frame, frame.Length).ConfigureAwait(false);
                     
-                    rotation = (rotation + 1) % totalLeds;
+                    rotation = animLeds > 0 ? (rotation + 1) % animLeds : 0;
                     await Task.Delay(30, cancellationToken).ConfigureAwait(false); // ~33fps rotation
                 }
             }
@@ -958,10 +975,12 @@ public sealed class AmbilightInProcessPlayer : IDisposable
     }
 
     /// <summary>
-    /// Send a failure flash effect to WLED: 3 red flashes, then return to original state.
+    /// Send a failure flash effect to WLED: 3 red flashes over the mapped LEDs, then return to
+    /// original state. The payload spans <paramref name="totalLeds"/> LEDs, but only the first
+    /// <paramref name="mappedLeds"/> flash red — tail LEDs stay black.
     /// WLED automatically returns to previous state when UDP stream stops.
     /// </summary>
-    public static async Task SendFailureFlashAsync(string host, int port, int totalLeds, ILogger logger)
+    public static async Task SendFailureFlashAsync(string host, int port, int totalLeds, int mappedLeds, ILogger logger)
     {
         try
         {
@@ -984,8 +1003,10 @@ public sealed class AmbilightInProcessPlayer : IDisposable
             var redFrame = new byte[totalLeds * bytesPerLed];
             var blackFrame = new byte[totalLeds * bytesPerLed];
 
-            // Fill red frame (255, 0, 0)
-            for (int i = 0; i < totalLeds; i++)
+            // Fill red frame (255, 0, 0) over the mapped region only; a degenerate (empty) layout
+            // falls back to the whole payload. The tail stays black.
+            int redLeds = mappedLeds > 0 ? Math.Min(mappedLeds, totalLeds) : totalLeds;
+            for (int i = 0; i < redLeds; i++)
             {
                 redFrame[i * bytesPerLed] = 255;
                 redFrame[i * bytesPerLed + 1] = 0;

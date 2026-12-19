@@ -148,6 +148,14 @@ namespace Jellyfin.Plugin.Ambilight
         public int BottomLeftCornerLeds { get; set; } = 0;
 
         /// <summary>
+        /// Optional LEDs at the end of the physical strip (after the left edge, where the chain
+        /// ends) that are always black: they are appended to every payload as zeros, never mapped,
+        /// never rotated or reversed, and never lit by the loading effect or failure flash.
+        /// The payload length (edges + corners + tail) must match the LED count configured in WLED.
+        /// </summary>
+        public int TailLeds { get; set; } = 0;
+
+        /// <summary>
         /// Signed fine-tuning offset, in milliseconds, for the ambilight data sent to this WLED device.
         /// Positive values delay the data (LEDs react later); negative values advance it (LEDs react earlier).
         /// Applied on top of the global sync lead to correct per-device sync issues.

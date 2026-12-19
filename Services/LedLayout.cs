@@ -40,10 +40,22 @@ public static class LedLayout
     }
 
     /// <summary>
-    /// Number of LEDs to send to this WLED instance: the four screen edges plus the corner LEDs.
-    /// Must match the LED count configured in WLED.
+    /// Number of LEDs to send to this WLED instance: the four screen edges, the corner LEDs and
+    /// the optional tail LEDs. Must match the LED count configured in WLED.
     /// </summary>
     public static int PhysicalLedCount(DeviceMapping mapping)
+    {
+        return mapping.TopLedCount + mapping.RightLedCount + mapping.BottomLedCount + mapping.LeftLedCount
+             + CornerLedCount(mapping)
+             + Math.Max(0, mapping.TailLeds);
+    }
+
+    /// <summary>
+    /// Number of mapped (colored) LEDs of a mapping: the four screen edges plus the corner LEDs.
+    /// This is the region effects such as the loading spinner may animate; the tail LEDs stay
+    /// black and are excluded.
+    /// </summary>
+    public static int MappedLedCount(DeviceMapping mapping)
     {
         return mapping.TopLedCount + mapping.RightLedCount + mapping.BottomLedCount + mapping.LeftLedCount
              + CornerLedCount(mapping);

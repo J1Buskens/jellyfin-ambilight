@@ -723,6 +723,11 @@ the Free Software Foundation, either version 3 of the License, or
                         <label style="display: block; margin-bottom: 0.25em; font-size: 0.9em; opacity: 0.8;">Signal Delay (ms)</label>
                         <input type="number" class="mapping-signal-delay emby-input" step="1" is="emby-input" />
                     </div>
+                    <div>
+                        <label style="display: block; margin-bottom: 0.25em; font-size: 0.9em; opacity: 0.8;">Tail LEDs</label>
+                        <input type="number" class="mapping-tail emby-input" min="0" is="emby-input" />
+                        <div style="font-size: 0.8em; opacity: 0.6; margin-top: 0.25em;">LEDs at the end of the strip that always stay black (not mapped, never lit by effects).</div>
+                    </div>
                 `;
                 
                 wrapper.appendChild(ledConfig);
@@ -850,6 +855,7 @@ the Free Software Foundation, either version 3 of the License, or
                 wrapper.querySelector('.mapping-right').value = mapping.RightLedCount || 49;
                 wrapper.querySelector('.mapping-input-pos').value = mapping.InputPosition || 0;
                 wrapper.querySelector('.mapping-signal-delay').value = mapping.SignalDelayMs || 0;
+                wrapper.querySelector('.mapping-tail').value = mapping.TailLeds || 0;
                 wrapper.querySelector('.mapping-reversed').checked = mapping.Reversed === true;
                 wrapper.querySelector('.mapping-gap-length').value = gapLength;
                 wrapper.querySelector('.mapping-gap-position').value = gapPosition;
@@ -859,13 +865,14 @@ the Free Software Foundation, either version 3 of the License, or
                 wrapper.querySelector('.mapping-corner-bl').value = cornerBottomLeft;
 
                 var ledCountInputs = ['.mapping-top', '.mapping-right', '.mapping-bottom', '.mapping-left',
-                    '.mapping-corner-tl', '.mapping-corner-tr', '.mapping-corner-br', '.mapping-corner-bl'];
+                    '.mapping-corner-tl', '.mapping-corner-tr', '.mapping-corner-br', '.mapping-corner-bl',
+                    '.mapping-tail'];
                 function updateLedSummary() {
                     var total = 0;
                     ledCountInputs.forEach(function(selector) {
                         total += parseInt(wrapper.querySelector(selector).value, 10) || 0;
                     });
-                    ledSummary.textContent = total + ' LEDs are sent to this WLED instance (edges + corners). Set the same LED count in WLED.';
+                    ledSummary.textContent = total + ' LEDs are sent to this WLED instance (edges + corners + tail). Set the same LED count in WLED.';
                 }
                 ledCountInputs.forEach(function(selector) {
                     wrapper.querySelector(selector).addEventListener('input', updateLedSummary);
@@ -929,6 +936,7 @@ the Free Software Foundation, either version 3 of the License, or
                                 TopRightCornerLeds: parseInt(row.querySelector('.mapping-corner-tr').value) || 0,
                                 BottomRightCornerLeds: parseInt(row.querySelector('.mapping-corner-br').value) || 0,
                                 BottomLeftCornerLeds: parseInt(row.querySelector('.mapping-corner-bl').value) || 0,
+                                TailLeds: parseInt(row.querySelector('.mapping-tail').value) || 0,
                                 Reversed: row.querySelector('.mapping-reversed').checked === true
                             });
                             seen.add(key);

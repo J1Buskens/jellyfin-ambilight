@@ -43,6 +43,8 @@ Magic `"AMb3"` + 96-byte header (version, flags, duration_us, total_frames, fps,
 
 Top (L→R), Right (T→B), Bottom (R→L), Left (B→T) — clockwise from viewer. `InputPosition` rotates starting LED index.
 
+Optional per-mapping `TailLeds`: always-black LEDs appended to the end of the payload (where the strip chain ends). Pinned — not rotated/reversed, excluded from the loading/failure effects (`LedLayout.MappedLedCount` = edges + corners is what effects animate; `PhysicalLedCount` = edges + corners + tail is the payload length and the WLED LED count).
+
 ## Gotchas
 
 - `obj/`, `bin/`, `release/`, `publish/` are in `.gitignore` but may be present — do not commit them.
