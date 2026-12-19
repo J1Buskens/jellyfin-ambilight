@@ -1,7 +1,7 @@
 # Letterbox: map LED zones onto the visible picture, not the black bars
 
 Date: 2026-12-19
-Status: implemented — approved 2026-12-19 ("Go"); detector unit-tested against synthetic frames (8/8 pass)
+Status: implemented — approved 2026-12-19 ("Go"); detector unit-tested against synthetic frames (8/8 pass); verified live on The Dark Knight Rises (v2.7.0): log line `letterbox crop ... top 23 / bottom 23 / left 0 / right 0 of 320x180`, user confirmed top/bottom LED rows light up
 Repo: `J1Buskens/jellyfin-ambilight`, branch `master`
 
 ## Intent and the why
