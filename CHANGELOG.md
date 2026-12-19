@@ -4,6 +4,8 @@ All notable changes to the Jellyfin Ambilight Plugin will be documented in this 
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-19
+
 ### Added
 - **Tail LEDs per device mapping** — Optional `TailLeds` count for LEDs at the end of the physical strip (after the left edge, where the chain ends) that always stay black: useful when the WLED strip is longer than the screen layout. They are appended to every payload as zeros, never mapped, never moved by `InputPosition`/`Reversed`, and never lit by the loading effect or failure flash. The config page's per-mapping total now reads *edges + corners + tail* — the LED count to set in WLED. Default 0 keeps existing configurations byte-identical.
 
