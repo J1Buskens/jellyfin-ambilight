@@ -1,7 +1,7 @@
 # Letterbox: map LED zones onto the visible picture, not the black bars
 
 Date: 2026-12-19
-Status: proposed — awaiting approval
+Status: implemented — approved 2026-12-19 ("Go"); detector unit-tested against synthetic frames (8/8 pass)
 Repo: `J1Buskens/jellyfin-ambilight`, branch `master`
 
 ## Intent and the why

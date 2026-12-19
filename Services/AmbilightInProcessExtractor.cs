@@ -373,6 +373,15 @@ public sealed class AmbilightInProcessExtractor
             bool deltaFallback = cfg.Amb3DeltaFallbackToKeyframe;
             int sceneChangeThreshold = cfg.Amb3SceneChangeThreshold; // % of LEDs that must change to trigger scene cut
 
+            // Letterbox handling: when enabled, detect black bars per frame and remap the zone
+            // rectangles onto the visible picture area, so edge LEDs sample the picture instead
+            // of baked-in letterbox bars. Fresh instance per item — detection state is per run.
+            LetterboxDetector? letterboxDetector = cfg.AmbilightLetterboxCrop
+                ? new LetterboxDetector(ExtractWidth, ExtractHeight)
+                : null;
+            (int top, int bottom, int left, int right) activeCrop = (0, 0, 0, 0);
+            (int x1, int y1, int x2, int y2)[] activeZones = zoning;
+
             // Chapter buffer: list of LED frame byte arrays
             var chapterFrames = new List<byte[]>();
             var chapterTimestamps = new List<ulong>();
@@ -502,8 +511,22 @@ public sealed class AmbilightInProcessExtractor
 
                 ulong tsUs = (ulong)(frameIndex * 1_000_000.0 / fps);
 
-                // Compute colors for each zone
-                extractionLogic.ComputeFrameColors(frameBuffer, ExtractWidth, ExtractHeight, zoning, zoneColors);
+                // Compute colors for each zone. With letterbox crop on, remap the zones onto the
+                // detected visible picture area so bars do not dominate the edge LEDs. The remap
+                // is cached per crop value; the no-bars fast path passes the static zones through
+                // unchanged, keeping full-frame output bit-identical.
+                if (letterboxDetector != null)
+                {
+                    var crop = letterboxDetector.Detect(frameBuffer);
+                    if (crop != activeCrop)
+                    {
+                        activeCrop = crop;
+                        activeZones = crop == (0, 0, 0, 0)
+                            ? zoning
+                            : RemapZonesToActiveArea(zoning, ExtractWidth, ExtractHeight, crop);
+                    }
+                }
+                extractionLogic.ComputeFrameColors(frameBuffer, ExtractWidth, ExtractHeight, activeZones, zoneColors);
 
                 // Copy zone colors ( BinaryWriter writes from the array reference,
                 // and we reuse zoneColors, so we need our own copy per frame)
@@ -634,6 +657,26 @@ public sealed class AmbilightInProcessExtractor
                     fileSize,
                     fileSize / 1024.0 / 1024.0);
             }
+
+            // Proof of letterbox handling: one INFO line per extraction with the median crop,
+            // so the measured crop can be verified in the server log.
+            if (letterboxDetector != null)
+            {
+                var crop = letterboxDetector.MedianCrop;
+                if (crop == (0, 0, 0, 0))
+                {
+                    _logger.LogInformation("[Ambilight] Extractor: no letterbox detected for {Path}", videoPath);
+                }
+                else
+                {
+                    _logger.LogInformation(
+                        "[Ambilight] Extractor: letterbox crop for \"{Name}\": top {Top} / bottom {Bottom} / left {Left} / right {Right} of {Width}x{Height}",
+                        Path.GetFileNameWithoutExtension(videoPath),
+                        crop.top, crop.bottom, crop.left, crop.right,
+                        ExtractWidth, ExtractHeight);
+                }
+            }
+
             return true;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -700,6 +743,52 @@ public sealed class AmbilightInProcessExtractor
         }
 
         return zones;
+    }
+
+    /// <summary>
+    /// Maps the full-raster zone rectangles proportionally onto the visible picture area, so each
+    /// LED keeps sampling the same fraction of what the viewer sees instead of the black bars.
+    /// The caller fast-paths the no-bars case, so this only runs with real crops; when the active
+    /// area equals the full raster the mapping is the identity anyway.
+    /// </summary>
+    private static (int x1, int y1, int x2, int y2)[] RemapZonesToActiveArea(
+        (int x1, int y1, int x2, int y2)[] zones,
+        int width,
+        int height,
+        (int top, int bottom, int left, int right) crop)
+    {
+        int actLeft = crop.left;
+        int actTop = crop.top;
+        int actWidth = width - crop.left - crop.right;
+        int actHeight = height - crop.top - crop.bottom;
+        if (actWidth <= 0 || actHeight <= 0)
+        {
+            return zones; // collapse guard should prevent this; stay safe
+        }
+
+        var remapped = new (int x1, int y1, int x2, int y2)[zones.Length];
+        for (int i = 0; i < zones.Length; i++)
+        {
+            var (x1, y1, x2, y2) = zones[i];
+            int nx1 = actLeft + (int)Math.Round(x1 * (double)actWidth / width);
+            int nx2 = actLeft + (int)Math.Round(x2 * (double)actWidth / width);
+            int ny1 = actTop + (int)Math.Round(y1 * (double)actHeight / height);
+            int ny2 = actTop + (int)Math.Round(y2 * (double)actHeight / height);
+            // Keep zones non-degenerate after scaling.
+            if (nx2 <= nx1)
+            {
+                nx2 = nx1 + 1;
+            }
+
+            if (ny2 <= ny1)
+            {
+                ny2 = ny1 + 1;
+            }
+
+            remapped[i] = (nx1, ny1, nx2, ny2);
+        }
+
+        return remapped;
     }
 }
 

@@ -4,6 +4,9 @@ All notable changes to the Jellyfin Ambilight Plugin will be documented in this 
 
 ## [Unreleased]
 
+### Added
+- **Letterbox-aware LED zones** — On letterboxed films (e.g. 2.39:1), the baked-in black bars used to sit exactly where the top/bottom LED zone strips are sampled, so those LEDs stayed dark for the whole movie. Extraction now detects black bars per frame (`Services/Extraction/LetterboxDetector.cs`: per-row/column max luminance, median + hysteresis smoothing, fade-to-black collapse guard) and maps the LED zones onto the visible picture area, so every edge reflects the picture. Full-frame content is untouched: no bars detected → zones bit-identical to before. Each extraction logs the measured crop (`letterbox crop for "X": top 23 / bottom 23 ... of 320x180`). New **Crop letterbox bars** setting (default on) in the Extraction section; existing items need re-extraction.
+
 ## [2.6.1] - 2026-12-19
 
 ### Fixed

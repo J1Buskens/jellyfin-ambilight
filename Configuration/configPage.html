@@ -122,6 +122,14 @@ the Free Software Foundation, either version 3 of the License, or
                         <div class="fieldDescription">How each LED zone's color is derived from the picture. "Sobel edge-weighted extraction" (default) biases each zone toward high-contrast pixels and rescales zones by relative brightness, which keeps the strip lively but makes dark scenes read brighter than the picture. "Linear-light averaging" takes a plain mean of every pixel in the zone in linear light, so a dark zone averages dark and a black frame produces black LEDs. Changing this requires re-extracting existing items — previously extracted files are not converted.</div>
                     </div>
 
+                    <div class="checkboxContainer checkboxContainer-withDescription" style="margin-top: 1.5em;">
+                        <label class="emby-checkbox-label">
+                            <input id="AmbilightLetterboxCrop" type="checkbox" is="emby-checkbox" />
+                            <span>Crop letterbox bars (map LEDs onto the visible picture)</span>
+                        </label>
+                        <div class="fieldDescription">When enabled, extraction detects black bars (letterbox/pillarbox) and maps the LED zones onto the visible picture, so top/bottom LEDs follow wide films (e.g. 2.39:1) instead of sampling the baked-in black bars. Full-frame content is unaffected. Changing this requires re-extracting existing items — previously extracted files are not converted.</div>
+                    </div>
+
                     <div class="inputContainer" style="margin-top: 1.5em;">
                         <label class="inputLabel inputLabelUnfocused" for="AmbilightDataFolder">Ambilight data folder</label>
                         <div style="display: flex; gap: 0.5em; align-items: center;">
@@ -323,6 +331,7 @@ the Free Software Foundation, either version 3 of the License, or
                         document.querySelector('#AmbilightLeftLedCount').value = config.AmbilightLeftLedCount;
                         document.querySelector('#AmbilightRightLedCount').value = config.AmbilightRightLedCount;
                         document.querySelector('#AmbilightExtractionMethod').value = config.AmbilightExtractionMethod || 'edge_weighted';
+                        document.querySelector('#AmbilightLetterboxCrop').checked = config.AmbilightLetterboxCrop !== false;
                         document.querySelector('#AmbilightGamma').value = config.AmbilightGamma;
                         document.querySelector('#AmbilightSaturation').value = config.AmbilightSaturation;
 
@@ -359,6 +368,7 @@ the Free Software Foundation, either version 3 of the License, or
                     config.AmbilightLeftLedCount = document.querySelector('#AmbilightLeftLedCount').value;
                     config.AmbilightRightLedCount = document.querySelector('#AmbilightRightLedCount').value;
                     config.AmbilightExtractionMethod = document.querySelector('#AmbilightExtractionMethod').value || 'edge_weighted';
+                    config.AmbilightLetterboxCrop = document.querySelector('#AmbilightLetterboxCrop').checked === true;
                     config.AmbilightGamma = document.querySelector('#AmbilightGamma').value;
                     config.AmbilightSaturation = document.querySelector('#AmbilightSaturation').value;
 

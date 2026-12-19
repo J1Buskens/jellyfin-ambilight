@@ -39,6 +39,14 @@ namespace Jellyfin.Plugin.Ambilight
         /// every pixel in linear light. Changing this requires re-extracting existing items.
         /// </summary>
         public string AmbilightExtractionMethod { get; set; } = "edge_weighted";
+
+        /// <summary>
+        /// When enabled, extraction detects black bars (letterbox/pillarbox) per frame and maps the
+        /// LED zones onto the visible picture area instead of the full raster, so top/bottom LEDs
+        /// follow 2.39:1 films instead of sampling the baked-in black bars. Full-frame content is
+        /// unaffected (no bars detected → zones unchanged). Requires re-extracting existing items.
+        /// </summary>
+        public bool AmbilightLetterboxCrop { get; set; } = true;
         // Ambilight Visual Settings (global preferences)
         public double AmbilightSyncLeadSeconds { get; set; } = 0.2;
         /// <summary>
