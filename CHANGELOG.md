@@ -4,6 +4,14 @@ All notable changes to the Jellyfin Ambilight Plugin will be documented in this 
 
 ## [Unreleased]
 
+## [2.8.2] - 2026-12-25
+
+### Fixed
+- **Wrong colours flashed around the whole strip at camera changes and then settled — AMb3 delta chapters were never decoded correctly** — Two defects in the player's delta-chunk parsing, both present since AMb3 was introduced in v2.6.0, meant delta frames were effectively never rebuilt from their encoded deltas:
+  - `DecodeDelta` reads the 2-byte changed-LED count from the start of the payload span it is given, but the player consumed that count field itself and then passed only the entry bytes. The decoder misread the first LED index as the count and bailed out on its bounds check, so **every delta frame decoded to the bare keyframe reference** — and with larger deltas the shifted parse could also scribble stray garbage colours onto random LEDs.
+  - The player chained each decoded frame as the base for the next one (`lastKeyframe = full`), while the extractor — per the AMb3 spec, "each delta references the last keyframe" — encodes every frame against the **fixed** reference: the last frame of the most recent keyframe chapter. Even with the count bug fixed, chaining still leaves stale colours at chapter boundaries and during motion.
+  - Both are fixed in `AmbilightInProcessPlayer.cs`: the full payload (count + entries) is now passed to `DecodeDelta`, and delta frames are decoded against the last keyframe without chaining. **No format change and no re-extraction** — every AMb3 file on disk was already encoded fixed-reference, so all of them decode correctly from now on. AMb2 files and keyframe chapters are untouched.
+
 ## [2.8.1] - 2026-12-20
 
 ### Fixed
