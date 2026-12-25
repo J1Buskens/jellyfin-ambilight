@@ -270,7 +270,8 @@ public sealed class AmbilightInProcessPlayer : IDisposable
                         }
                         case Amb3Format.ChunkTypeDelta:
                         {
-                            // Each entry: timestamp_us (8) + delta payload (variable)
+                            // Each entry: timestamp_us (8) + delta payload (variable).
+                            // Delta payload: 2-byte changed_count + changed_count × (2-byte LED index + 3-byte RGB).
                             while (dataOffset < uncompressed.Length)
                             {
                                 if (dataOffset + 8 > uncompressed.Length) break;
@@ -280,9 +281,10 @@ public sealed class AmbilightInProcessPlayer : IDisposable
                                 // Read delta data: first 2 bytes = changed_count
                                 if (dataOffset + 2 > uncompressed.Length) break;
                                 ushort changedCount = BitConverter.ToUInt16(uncompressed, dataOffset);
-                                dataOffset += 2;
 
-                                int deltaLen = changedCount * 5; // 2 (idx) + 3 (rgb) per LED
+                                // DecodeDelta reads the changed count from the start of the span it is
+                                // given, so the span must include the count field — not just the entries.
+                                int deltaLen = 2 + changedCount * 5; // count + 2 (idx) + 3 (rgb) per LED
                                 if (dataOffset + deltaLen > uncompressed.Length) break;
 
                                 if (lastKeyframe != null)
@@ -293,7 +295,10 @@ public sealed class AmbilightInProcessPlayer : IDisposable
                                         bytesPerLed);
                                     timestampsUs.Add(ts);
                                     frames.Add(full);
-                                    lastKeyframe = full;
+                                    // Deliberately NOT chained: per the AMb3 spec every delta references
+                                    // the last keyframe, so lastKeyframe must stay the extractor's fixed
+                                    // reference (last frame of the most recent keyframe chunk) for every
+                                    // frame in this chapter and in any following delta chapters.
                                 }
                                 dataOffset += deltaLen;
                             }
