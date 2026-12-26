@@ -717,24 +717,17 @@ public sealed class AmbilightInProcessPlayer : IDisposable
                     ? 1.0f  // no EMA: use the current frame only
                     : 1.0f - (float)Math.Exp(-frameDtS / smoothTau);
 
-                if (emaAcc == null)
+                // A reset (scene cut, seek, or start of playback) snaps the accumulator to the
+                // current frame's *processed* value — the same scale the blend target below
+                // uses. Seeding with raw source bytes instead popped the output toward the
+                // un-processed scale for one frame and let it decay back over the next few:
+                // a bright flash at every cut while gamma darkens (linear-light files), a
+                // dark dip while it brightens, and washed-out motion where consecutive
+                // frames re-trigger the reset.
+                bool freshEma = emaAcc == null;
+                if (freshEma)
                 {
                     emaAcc = new float[totalTgt * bytesPerLed];
-                    for (int t = 0; t < totalTgt; t++)
-                    {
-                        int srcIdx = srcIndexMap[t];
-                        if (srcIdx < 0)
-                        {
-                            // Corner LED: stays black, so its accumulator stays zero.
-                            continue;
-                        }
-
-                        int sb = srcIdx * bytesPerLed;
-                        for (int b = 0; b < bytesPerLed; b++)
-                        {
-                            emaAcc[t * bytesPerLed + b] = raw[sb + b];
-                        }
-                    }
                 }
 
                 var acc = emaAcc!;
@@ -784,9 +777,20 @@ public sealed class AmbilightInProcessPlayer : IDisposable
                     float gF = gG * 255.0f;
                     float bF = bG * 255.0f;
 
-                    acc[@base] = acc[@base] * (1.0f - k) + rF * k;
-                    acc[@base + 1] = acc[@base + 1] * (1.0f - k) + gF * k;
-                    acc[@base + 2] = acc[@base + 2] * (1.0f - k) + bF * k;
+                    if (freshEma)
+                    {
+                        // Snap straight to the processed frame: instant like a reset should be,
+                        // but on the blend target's scale, so there is no overshoot to decay.
+                        acc[@base] = rF;
+                        acc[@base + 1] = gF;
+                        acc[@base + 2] = bF;
+                    }
+                    else
+                    {
+                        acc[@base] = acc[@base] * (1.0f - k) + rF * k;
+                        acc[@base + 1] = acc[@base + 1] * (1.0f - k) + gF * k;
+                        acc[@base + 2] = acc[@base + 2] * (1.0f - k) + bF * k;
+                    }
 
                     float rOut = MathF.Round(acc[@base]);
                     float gOut = MathF.Round(acc[@base + 1]);
