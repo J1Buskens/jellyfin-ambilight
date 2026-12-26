@@ -4,6 +4,11 @@ All notable changes to the Jellyfin Ambilight Plugin will be documented in this 
 
 ## [Unreleased]
 
+## [2.8.3] - 2026-12-26
+
+### Fixed
+- **Bright flash on the wall at every scene change — the smoothing accumulator was re-seeded at the wrong scale** — The scene-change reset (which snaps the EMA to a new scene instead of blending from the old one) re-seeded the accumulator with the **raw source bytes**, while the per-frame blend target is the **gamma/saturation-processed** value. With gamma > 1 (the default, and the linear-light path) processing darkens midtones, so every cut — and seek, and playback start — popped the output toward the un-processed scale, up to ~½·(raw − processed) brighter than the new scene, decaying back over ~3 frames at (1−k) each. Dark scenes flashed hardest in relative terms; fast motion ran washed out because consecutive ≥40%-changed frames re-triggered the reset every frame. Proven from a live UDP capture during playback: all 14 spikes in a 60 s window landed exactly on scene-cut frames of a clean `.bin`, each with a one-frame rise and ~3-frame decay. Fix in `AmbilightInProcessPlayer.cs`: on reset, snap the accumulator to the current frame's **processed** value — the blend target's scale. The instant snap is preserved, the overshoot is gone. Player-side only; no format change, no re-extraction.
+
 ## [2.8.2] - 2026-12-25
 
 ### Fixed
